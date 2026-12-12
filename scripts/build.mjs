@@ -1,15 +1,17 @@
 import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+const pages = process.argv.includes('--pages');
 const output = 'dist/server';
-await mkdir(output,{recursive:true});
-const web = await build({entryPoints:['web/app.js'],bundle:true,splitting:true,format:'esm',target:'es2022',outdir:'dist/browser',write:false,minify:true});
+const web = await build({entryPoints:['web/app.js'],bundle:true,splitting:true,format:'esm',target:'es2022',outdir:'dist/browser',write:false,minify:true,define:{__GITHUB_PAGES__:String(pages)}});
 const css=await readFile('web/style.css','utf8');
+const index=await readFile('web/index.html','utf8');
 const fonts=[['golos-text','Golos Text',[400,500,600,700]]];
 const assets={
-  '/index.html':['text/html; charset=utf-8',await readFile('web/index.html')],
+  '/index.html':['text/html; charset=utf-8',pages?index.replaceAll('="/','="./'):index],
   '/mark.svg':['image/svg+xml',await readFile('web/mark.svg')],
 };
-for(const file of web.outputFiles) assets['/'+file.path.split('/').at(-1)]=['text/javascript; charset=utf-8',file.contents];
+for(const file of web.outputFiles) assets['/'+basename(file.path)]=['text/javascript; charset=utf-8',file.contents];
 const faces=[];
 for(const [id,family,weights] of fonts) {
   const source='node_modules/@fontsource/'+id;
@@ -21,11 +23,20 @@ for(const [id,family,weights] of fonts) {
       const asset='/fonts/'+file;
       const unicodeRange=entry[1].match(/unicode-range:\s*([^;]+)/)?.[1];
       assets[asset]=['font/woff2',await readFile(source+'/files/'+file)];
-      faces.push('@font-face{font-family:'+family+';font-weight:'+weight+';font-style:normal;font-display:swap;src:url('+asset+');unicode-range:'+unicodeRange+'}');
+      faces.push('@font-face{font-family:'+family+';font-weight:'+weight+';font-style:normal;font-display:swap;src:url('+(pages?'.':'')+asset+');unicode-range:'+unicodeRange+'}');
     }
   }
 }
 assets['/style.css']=['text/css; charset=utf-8',Buffer.from(faces.join('\n')+'\n'+css)];
+if(pages) {
+  for(const [path,[,data]] of Object.entries(assets)) {
+    const file=join('dist/pages',path.slice(1));
+    await mkdir(dirname(file),{recursive:true});
+    await writeFile(file,data);
+  }
+  process.exit(0);
+}
+await mkdir(output,{recursive:true});
 const bytes=Object.entries(assets).map(([path,[type,data]])=>JSON.stringify(path)+':{type:'+JSON.stringify(type)+
   ',data:Uint8Array.from(atob('+JSON.stringify(Buffer.from(data).toString('base64'))+'), c=>c.charCodeAt(0))}');
 const generated='export const assets={__proto__:null,'+bytes.join(',\n')+'};';

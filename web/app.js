@@ -12,7 +12,8 @@ const icons={
   close:'<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><path d="m4 4 8 8m0-8-8 8"/></svg>',
   down:'<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>',
 };
-const brand='<div class="brand"><img src="/mark.svg" width="36" height="36" alt=""> <span>Фулфилмент</span></div>';
+const brandImage=new URL('./mark.svg',import.meta.url).href;
+const brand='<div class="brand"><img src="'+brandImage+'" width="36" height="36" alt=""> <span>Фулфилмент</span></div>';
 const freshRows = () => Array.from({length:3},emptyRow);
 const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const newDraft = () => ({
@@ -677,7 +678,10 @@ function passwordDialog() {
 }
 
 const resetToken=new URL(location.href).searchParams.get('reset');
-if(resetToken) {
+if(typeof __GITHUB_PAGES__!=='undefined' && __GITHUB_PAGES__) {
+  app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Фулфилмент">'+brand+
+    '<h1>Счета и акты</h1><p class="muted">Вход, выпуск документов и общая история станут доступны после подключения сервера.</p></section></main>';
+} else if(resetToken) {
   history.replaceState(null,'','/');
   renderAuth('reset',resetToken);
 } else {
