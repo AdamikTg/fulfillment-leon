@@ -1,0 +1,693 @@
+import { clean, columns, dateText, emptyRow, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
+
+const app=document.querySelector('#app');
+const dialog=document.querySelector('#dialog');
+const notice=document.querySelector('#notice');
+const routes={new:'Новый документ',history:'История',clients:'Клиенты',org:'Реквизиты ИП'};
+const clientFields={name:'Название',inn:'ИНН',kpp:'КПП',code:'Внутренний номер',address:'Адрес'};
+const orgFields={name:'Наименование ИП',inn:'ИНН',kpp:'КПП',address:'Адрес',bank:'Банк',bik:'БИК',account:'Расчётный счёт',correspondent:'Корреспондентский счёт'};
+const escape = value => String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
+const icons={
+  download:'<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M2.5 10.5v3h11v-3"/></svg>',
+  close:'<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><path d="m4 4 8 8m0-8-8 8"/></svg>',
+  down:'<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>',
+};
+const brand='<div class="brand"><img src="/mark.svg" width="36" height="36" alt=""> <span>Фулфилмент</span></div>';
+const freshRows = () => Array.from({length:3},emptyRow);
+const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const newDraft = () => ({
+  type:'invoice',clientId:'',number:'',date:today(),basis:'',waybillNumber:'',waybillDate:'',deadline:'',
+  requestKey:crypto.randomUUID(),rows:freshRows(),
+});
+let draft=newDraft();
+let desk={clients:[],org:null,numbers:{invoice:'001',act:'001'}};
+let page='';
+let dirty=false;
+let previewRevision='';
+let previewUrl='';
+let issueBusy=false;
+let pdfEpoch=0;
+let fieldErrors={};
+let timer;
+let sessionActive=false;
+let historyRows=[];
+let loginFlow='';
+
+function showNotice(message) {
+  notice.textContent=message;
+  notice.hidden=false;
+  clearTimeout(timer);
+  timer=setTimeout(()=>{notice.hidden=true;},3900);
+}
+
+async function api(path,method='GET',data) {
+  const options={method};
+  if(method!=='GET') {
+    options.headers={'Content-Type':'application/json'};
+    options.body=JSON.stringify(data || {});
+  }
+  const resp=await fetch(path,options);
+  const type=resp.headers.get('Content-Type') || '';
+  if(type.startsWith('application/pdf')) return resp;
+  if(!type.includes('application/json')) throw {error:'Сервер недоступен. Попробуйте ещё раз.'};
+  const result=await resp.json();
+  if(!resp.ok) {
+    if(resp.status===401 && sessionActive && !['/api/login','/api/password'].includes(path)) {
+      sessionActive=false;
+      if(dialog.open) dialog.close();
+      renderAuth();
+    }
+    throw result;
+  }
+  return result;
+}
+
+function msg(error) {return error?.error || 'Возникла ошибка. Попробуйте ещё раз.';}
+function field(name,label,value='',options={}) {
+  const type=options.type || 'text';
+  const id=(options.prefix || '')+name;
+  const input='<input class="input'+(options.numeric?' num':'')+(type==='date'&&!value?' is-empty':'')+'" id="'+id+'" name="'+name+'" type="'+type+'" value="'+escape(value)+
+    '" autocomplete="'+(options.autocomplete || 'off')+'"'+(options.numeric?' inputmode="numeric" spellcheck="false"':'')+
+    (options.placeholder?' placeholder="'+escape(options.placeholder)+'"':'')+
+    (options.max?' maxlength="'+options.max+'"':'')+
+    (options.required?' required':'')+' aria-describedby="'+id+'-error">';
+  const control=type==='date'?'<div class="date-control">'+input+'</div>':input;
+  return '<div class="field '+(options.className || '')+'"><label for="'+id+'">'+label+'</label>'+
+    control+'<span id="'+id+'-error" class="error" hidden></span></div>';
+}
+function button(text,opts={}) {
+  return '<button type="'+(opts.type || 'button')+'" class="btn '+(opts.className || '')+'"'+
+    (opts.id?' id="'+opts.id+'"':'')+'>'+ (opts.icon ? icons[opts.icon] : '')+text+'</button>';
+}
+
+function setFormErrors(root,errors) {
+  root.querySelectorAll('input,button[name]').forEach(control=>{
+    const help=root.querySelector('#'+CSS.escape(control.id)+'-error');
+    if(!help) return;
+    const message=errors[control.name] || '';
+    if(message) control.setAttribute('aria-invalid','true');
+    else control.removeAttribute('aria-invalid');
+    help.hidden=!message;
+    help.textContent=message;
+  });
+}
+function displayError(element,message) {
+  element.textContent=message || '';
+  element.hidden=!message;
+}
+function clearFieldOnInput(form) {
+  form.addEventListener('input',event=>{
+    const input=event.target;
+    const help=input.id && form.querySelector('#'+CSS.escape(input.id)+'-error');
+    if(help && input.getAttribute('aria-invalid')) {
+      help.hidden=true;
+      input.removeAttribute('aria-invalid');
+    }
+  });
+}
+const formData=form=>Object.fromEntries(new FormData(form));
+async function loading(control,label,callback) {
+  const content=control.innerHTML;
+  control.disabled=true;
+  control.textContent=label;
+  try {return await callback();}
+  finally {control.innerHTML=content;control.disabled=false;}
+}
+
+function renderAuth(mode='login',token='') {
+  loginFlow=mode;
+  document.title='Фулфилмент — вход';
+  const password=field('password',mode==='first'||mode==='reset'?'Новый пароль':'Пароль','',{type:'password',max:128,required:true,autocomplete:mode==='login'?'current-password':'new-password'});
+  const current=field('current','Временный пароль','',{type:'password',max:128,required:true,autocomplete:'current-password'});
+  const email=field('email','Почта восстановления','',{type:'email',max:254,required:true,autocomplete:'email'});
+  const content={
+    login:['',password,'Войти','Забыли пароль?'],
+    first:['<h2>Смените временный пароль</h2><p class="muted">Введите новый пароль от 12 символов.</p>',current+password,'Сменить пароль','Выйти'],
+    recover:['<h2>Восстановление пароля</h2>',email,'Отправить ссылку','Вернуться ко входу'],
+    reset:['<h2>Новый пароль</h2><p class="muted">Введите пароль от 12 символов.</p>',password,'Сохранить пароль','Вернуться ко входу'],
+  }[mode];
+  app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Вход в Фулфилмент"><h1>'+brand.replace('<div class="brand">','<span class="brand">').replace('</div>','</span>')+'</h1>'+
+    content[0]+'<form id="auth-form">'+content[1]+'<p class="error" role="status" id="auth-error" hidden></p>'+
+    button(content[2],{type:'submit',className:'primary'})+'</form>'+button(content[3],{id:'auth-back',className:'flat'})+'</section></main>';
+  const form=document.querySelector('#auth-form');
+  const error=document.querySelector('#auth-error');
+  document.querySelector('#auth-back').onclick=async()=>{
+    if(mode==='first') {
+      try {await api('/api/logout','POST');}
+      catch(problem) {displayError(error,msg(problem));return;}
+      sessionActive=false;
+    }
+    renderAuth(mode==='login'?'recover':'login');
+  };
+  form.onsubmit=event=>{
+    event.preventDefault();
+    loading(event.submitter,'Подождите…',async()=>{
+      displayError(error,'');
+      try {
+        const path={login:'/api/login',first:'/api/password',recover:'/api/reset-request',reset:'/api/reset-password'}[mode];
+        const result=await api(path,'POST',{...formData(form),token});
+        if(mode==='recover') {
+          renderAuth();
+          showNotice('Письмо отправлено. Проверьте почту.');
+          return;
+        }
+        sessionActive=true;
+        if(result.first) renderAuth('first');
+        else await openDesk();
+      } catch(problem) {displayError(error,msg(problem));}
+    });
+  };
+}
+
+async function openDesk() {
+  loginFlow='';
+  desk=await api('/api/workspace');
+  draft=newDraft();
+  draft.number=desk.numbers.invoice;
+  dirty=false;
+  fieldErrors={};
+  history.replaceState(null,'','#new');
+  openPage('new');
+}
+function openPage(target) {
+  page=routes[target]?target:'new';
+  document.title=routes[page]+' — Фулфилмент';
+  app.innerHTML='<div class="shell"><aside class="rail">'+brand+
+    '<nav aria-label="Разделы">'+Object.entries(routes).map(([id,label])=>'<a href="#'+id+'"'+(id===page?' aria-current="page"':'')+'>'+label+'</a>').join('')+
+    '</nav><div class="rail-actions">'+button('Сменить пароль',{id:'password',className:'flat'})+button('Выйти',{id:'logout',className:'flat'})+
+    '</div></aside><main id="main" class="work" tabindex="-1"><header class="page-head"><div><h1>'+routes[page]+'</h1>'+
+    '</div></header><div id="view"></div></main></div>';
+  document.querySelector('#password').onclick=passwordDialog;
+  document.querySelector('#logout').onclick=()=>{
+    if(dirty) {
+      openDialog('Выйти из Фулфилмента?', '<p class="muted">Несохранённые позиции и поля документа будут потеряны.</p>'+
+        '<div class="form-actions">'+button('Продолжить работу',{id:'keep-working'})+button('Выйти',{id:'exit-desk',className:'primary'})+'</div>');
+      dialog.querySelector('#keep-working').onclick=()=>dialog.close();
+      dialog.querySelector('#exit-desk').onclick=logout;
+    } else logout();
+  };
+  if(page==='new') renderEditor();
+  if(page==='history') renderHistory();
+  if(page==='clients') renderClients();
+  if(page==='org') renderOrg();
+}
+async function logout() {
+  try {
+    await api('/api/logout','POST');
+    if(dialog.open) dialog.close();
+    sessionActive=false;
+    dirty=false;
+    draft=newDraft();
+    history.replaceState(null,'',location.pathname);
+    renderAuth();
+  } catch(problem) {showNotice(msg(problem));}
+}
+window.addEventListener('hashchange',()=>{if(sessionActive && loginFlow!=='first') openPage(location.hash.slice(1));});
+window.addEventListener('beforeunload',event=>{
+  if(dirty && sessionActive) {event.preventDefault();event.returnValue='';}
+});
+
+function invalidate() {
+  dirty=true;
+  pdfEpoch++;
+  draft.requestKey=crypto.randomUUID();
+  previewRevision='';
+}
+
+function renderEditor() {
+  const view=document.querySelector('#view');
+  const client=desk.clients.find(item=>item.id===draft.clientId);
+  view.innerHTML='<div class="grid"><section class="editor" aria-label="Поля документа">'+
+    (!desk.org?'<p class="note">Перед выпуском заполните <a href="#org">реквизиты ИП</a>.</p>':'')+
+    '<form class="docform" id="docform" autocomplete="off"><div class="first-fields"><fieldset class="field"><legend>Тип документа</legend><div class="segmented">'+
+    Object.entries(TYPES).map(([value,label])=>'<label><input type="radio" name="type" value="'+value+'"'+(draft.type===value?' checked':'')+'><span>'+label+'</span></label>').join('')+
+    '</div></fieldset><div class="field"><span class="field-label" id="client-label">Клиент</span><button class="choose" type="button" id="clientId" name="clientId" aria-labelledby="client-label client-value" aria-describedby="clientId-error">'+
+    '<span id="client-value">'+escape(client?client.name:'Выбрать клиента')+'</span>'+icons.down+'</button><span id="clientId-error" class="error" hidden></span></div></div>'+
+    '<div class="meta-fields">'+field('number','Номер',draft.number,{numeric:true,max:20})+field('date','Дата',draft.date,{type:'date'})+
+    field('basis','Основание',draft.basis,{className:'basis',placeholder:'Например, ФБС',max:240})+'</div>'+
+    (draft.type==='invoice'?'<div class="invoice-fields">'+field('waybillNumber','Номер накладной',draft.waybillNumber,{max:50,placeholder:'При наличии'})+
+      field('waybillDate','Дата накладной',draft.waybillDate,{type:'date'})+field('deadline','Срок оплаты',draft.deadline,{type:'date'})+'</div>':'')+
+    '</form><div class="table-head"><h2 id="positions-title">Позиции</h2><div class="table-tools">'+
+    button('Вставить из таблицы',{id:'paste'})+button('Добавить строку',{id:'add-row'})+button('Импорт файла',{id:'import-file'})+'</div></div>'+
+    '<div class="table-viewport" tabindex="0" role="region" aria-labelledby="positions-title"><table class="positions"><colgroup><col class="idx"><col><col class="qty"><col class="unit"><col class="price"><col class="sum"><col class="remove"></colgroup>'+
+    '<thead><tr><th scope="col">№</th>'+columns.map(item=>'<th scope="col"'+(['qty','price'].includes(item.key)?' class="right"':'')+'>'+item.label+'</th>').join('')+
+    '<th scope="col" class="right">Сумма, ₽</th><th scope="col"><span class="visually-hidden">Удаление строки</span></th></tr></thead><tbody id="positions"></tbody></table></div>'+
+    '<div class="table-foot"><div><p>Вставьте строки из Excel или Google Таблиц.</p><p id="rows-error" class="error" role="status" hidden></p></div><p id="row-count"></p></div></section>'+
+    '<aside class="summary" aria-label="Итог документа"><div class="summary-label"><span>'+ (draft.type==='invoice'?'К оплате':'Стоимость работ') +'</span><small>RUB</small></div><output id="total" class="total num">0,00 ₽</output>'+
+    '<p class="tax-label">Без налога (НДС)</p><div class="summary-actions">'+button('Предпросмотр',{id:'preview'})+
+    button('Сохранить и скачать PDF',{id:'issue',className:'primary',icon:'download'})+'</div><p class="error" id="doc-error" role="status" hidden></p></aside></div>';
+  const form=document.querySelector('#docform');
+  setFormErrors(form,fieldErrors);
+  form.onsubmit=event=>event.preventDefault();
+  form.addEventListener('input',event=>{
+    const key=event.target.name;
+    if(!key || key==='type') return;
+    draft[key]=event.target.value;
+    if(event.target.type==='date') event.target.classList.toggle('is-empty',!draft[key]);
+    displayError(document.querySelector('#doc-error'),'');
+    delete fieldErrors[key];
+    setFormErrors(form,fieldErrors);
+    invalidate();
+  });
+  form.addEventListener('change',event=>{
+    if(event.target.name!=='type') return;
+    draft.type=event.target.value;
+    draft.number=desk.numbers[draft.type];
+    fieldErrors={};
+    invalidate();
+    renderEditor();
+    document.querySelector('input[name="type"]:checked').focus();
+  });
+  document.querySelector('#clientId').onclick=clientPicker;
+  document.querySelector('#paste').onclick=()=>pasteDialog();
+  document.querySelector('#import-file').onclick=importDialog;
+  document.querySelector('#add-row').onclick=()=>{
+    if(draft.rows.length>=MAX_ROWS) return showNotice('Максимум '+MAX_ROWS+' строк.');
+    draft.rows.push(emptyRow());
+    invalidate();
+    renderRows();
+    document.querySelector('#name-'+(draft.rows.length-1)).focus();
+  };
+  document.querySelector('#preview').onclick=event=>produce(false,event.currentTarget);
+  document.querySelector('#issue').onclick=event=>produce(true,event.currentTarget);
+  renderRows();
+}
+
+function renderRows() {
+  const tbody=document.querySelector('#positions');
+  if(!tbody) return;
+  tbody.innerHTML=draft.rows.map((row,index)=>'<tr><td class="num">'+(index+1)+'</td>'+
+    columns.map(column=>{
+      const key=column.key;
+      const id=key+'-'+index;
+      const number=key==='qty'||key==='price';
+      return '<td><input id="'+id+'" name="'+id+'" data-key="'+key+'" data-index="'+index+'" class="cell'+(number?' right num':'')+
+        '" value="'+escape(row[key])+'" placeholder="'+column.placeholder+'" aria-label="'+column.label+', строка '+(index+1)+
+        '" aria-describedby="'+id+'-error" spellcheck="false"'+(number?' inputmode="decimal"':'')+'><span class="error cell-error" id="'+id+'-error" hidden></span></td>';
+    }).join('')+'<td class="right num sum-cell" id="sum-'+index+'">—</td><td><button class="icon-btn" type="button" data-remove="'+index+
+    '" aria-label="Удалить строку '+(index+1)+'">'+icons.close+'</button></td></tr>').join('');
+  tbody.oninput=event=>{
+    const node=event.target;
+    if(!node.dataset.key) return;
+    draft.rows[Number(node.dataset.index)][node.dataset.key]=node.value;
+    delete fieldErrors.rows;
+    displayError(document.querySelector('#doc-error'),'');
+    invalidate();
+    updateAmounts();
+  };
+  tbody.onpaste=event=>{
+    const value=event.clipboardData?.getData('text/plain') || '';
+    if(!value.includes('\t')) return;
+    event.preventDefault();
+    try {addPasted(value);}
+    catch(problem){pasteDialog(value,problem.message);}
+  };
+  tbody.onclick=event=>{
+    const target=event.target.closest('button[data-remove]');
+    if(!target) return;
+    const index=Number(target.dataset.remove);
+    const removed=draft.rows.splice(index,1)[0];
+    const hadData=Object.values(removed).some(value=>clean(value));
+    const replaced=!draft.rows.length;
+    if(replaced) draft.rows.push(emptyRow());
+    invalidate();
+    renderRows();
+    document.querySelector('#name-'+Math.min(index,draft.rows.length-1))?.focus();
+    if(hadData) {
+      const expected=pdfEpoch;
+      notice.replaceChildren(document.createTextNode('Строка удалена. '));
+      const undo=document.createElement('button');
+      undo.className='btn';
+      undo.type='button';
+      undo.textContent='Отменить';
+      undo.onclick=()=>{
+        if(pdfEpoch===expected) {
+          if(replaced) draft.rows.splice(0,1);
+          draft.rows.splice(index,0,removed);
+          invalidate();
+          renderRows();
+          document.querySelector('#name-'+index)?.focus();
+          showNotice('Строка восстановлена.');
+        }
+      };
+      notice.append(undo);
+      notice.hidden=false;
+      clearTimeout(timer);
+      timer=setTimeout(()=>{notice.hidden=true;},5000);
+    }
+  };
+  updateAmounts();
+}
+function updateAmounts(serverErrors={}) {
+  const view=document.querySelector('#positions');
+  if(!view) return;
+  const {rows,errors,total}=inspectRows(draft.rows);
+  const amounts=new Map(rows.map(row=>[row.index,row.cents]));
+  view.querySelectorAll('input').forEach(cell=>{
+    const {index,key}=cell.dataset;
+    const message=serverErrors[index]?.[key] || errors[index]?.[key];
+    const helper=document.getElementById(cell.id+'-error');
+    if(message) cell.setAttribute('aria-invalid','true');
+    else cell.removeAttribute('aria-invalid');
+    displayError(helper,message);
+  });
+  draft.rows.forEach((row,index)=>{
+    const amount=document.querySelector('#sum-'+index);
+    amount.textContent=amounts.has(index)?money(amounts.get(index)):'—';
+  });
+  document.querySelector('#total').textContent=money(total)+' ₽';
+  document.querySelector('#row-count').textContent='Позиций к расчёту: '+rows.length;
+  const invalid=Object.keys(errors).length>0 || Object.keys(serverErrors).length>0;
+  document.querySelector('#preview').disabled=issueBusy || invalid;
+  document.querySelector('#issue').disabled=issueBusy || invalid;
+  displayError(document.querySelector('#rows-error'),invalid?'Исправьте ошибки в позициях, чтобы продолжить.':fieldErrors.rows);
+  return invalid;
+}
+function addPasted(value) {
+  addPositions(parsePaste(value));
+}
+function addPositions(rows) {
+  const positions=draft.rows.filter(row=>Object.values(row).some(value=>clean(value)));
+  if(positions.length+rows.length>MAX_ROWS) throw Error('Максимум '+MAX_ROWS+' строк в документе.');
+  draft.rows=[...positions,...rows];
+  invalidate();
+  delete fieldErrors.rows;
+  if(dialog.open) dialog.close();
+  renderRows();
+  const problem=document.querySelector('#positions [aria-invalid="true"]');
+  (problem || document.querySelector('#name-'+positions.length))?.focus();
+  showNotice('Строк добавлено: '+rows.length+'.');
+}
+function pasteDialog(value='',error='') {
+  openDialog('Вставить из таблицы','<form id="paste-form"><div class="field"><label for="paste-text">Строки из Excel или Google Таблиц</label>'+
+    '<textarea class="input" id="paste-text" name="table" spellcheck="false" aria-describedby="paste-help paste-error">'+escape(value)+'</textarea>'+
+    '<p class="muted" id="paste-help">Без заголовков используйте порядок: наименование, количество, единица измерения, цена.</p>'+
+    '<p class="error" role="status" id="paste-error" hidden></p></div><div class="form-actions">'+button('Добавить позиции',{type:'submit',className:'primary'})+'</div></form>');
+  displayError(dialog.querySelector('#paste-error'),error);
+  dialog.querySelector('form').onsubmit=event=>{
+    event.preventDefault();
+    try {addPasted(dialog.querySelector('#paste-text').value);}
+    catch(problem){displayError(dialog.querySelector('#paste-error'),problem.message);}
+  };
+  dialog.querySelector('textarea').focus();
+}
+
+function importDialog() {
+  openDialog('Импорт файла','<form id="file-import"><div class="field"><label for="positions-file">Файл с позициями</label>'+
+    '<input class="input file-input" id="positions-file" type="file" accept=".xlsx,.xls,.ods,.csv,.tsv" aria-describedby="file-help file-error">'+
+    '<p class="muted" id="file-help">XLSX, XLS, ODS, CSV или TSV, до 8 МБ.</p></div>'+
+    '<div class="field" id="sheet-field" hidden><label for="sheet-name">Лист</label><select class="input" id="sheet-name"></select></div>'+
+    '<p class="muted" id="file-status" role="status" hidden></p>'+
+    '<p class="error" id="file-error" role="status" hidden></p>'+
+    '<div class="form-actions"><button type="submit" class="btn primary" disabled>Добавить позиции</button></div></form>');
+  const form=dialog.querySelector('#file-import');
+  const input=form.querySelector('#positions-file');
+  const select=form.querySelector('#sheet-name');
+  const submit=form.querySelector('[type=submit]');
+  const status=form.querySelector('#file-status');
+  const error=form.querySelector('#file-error');
+  let fileTable;
+  let rows;
+  function showRows() {
+    rows=null;
+    submit.disabled=true;
+    displayError(error,'');
+    displayError(status,'');
+    try {
+      rows=fileTable.rows(select.value);
+      const used=draft.rows.filter(row=>Object.values(row).some(value=>clean(value))).length;
+      if(rows.length+used>MAX_ROWS) throw Error('Всего в документе может быть до '+MAX_ROWS+' строк. В файле: '+rows.length+'. Уже добавлено: '+used+'.');
+      const invalid=Object.keys(inspectRows(rows).errors).length;
+      displayError(status,'Строк к добавлению: '+rows.length+'.'+(invalid?' Понадобится проверить строк: '+invalid+'.':''));
+      submit.disabled=false;
+    } catch(problem) {displayError(error,problem.message);}
+  }
+  input.onchange=async()=>{
+    const file=input.files[0];
+    fileTable=null;
+    rows=null;
+    submit.disabled=true;
+    displayError(error,'');
+    displayError(status,file?'Читаем файл…':'');
+    form.querySelector('#sheet-field').hidden=true;
+    if(!file) return;
+    try {
+      const {readPositionsFile}=await import('./spreadsheet.js');
+      const result=await readPositionsFile(file);
+      if(!input.isConnected || input.files[0]!==file || !dialog.open) return;
+      fileTable=result;
+      select.replaceChildren(...result.names.map(name=>new Option(name,name)));
+      form.querySelector('#sheet-field').hidden=result.names.length<2;
+      showRows();
+    } catch(problem) {
+      if(!input.isConnected || input.files[0]!==file || !dialog.open) return;
+      displayError(status,'');
+      displayError(error,problem.message || 'Не удалось прочитать файл.');
+    }
+  };
+  select.onchange=showRows;
+  form.onsubmit=event=>{
+    event.preventDefault();
+    if(!rows || submit.disabled) return;
+    try {addPositions(rows);}
+    catch(problem){displayError(error,problem.message);}
+  };
+  input.focus();
+}
+
+function openDialog(title,content,kind='') {
+  dialog.className=kind;
+  dialog.innerHTML='<div class="dialog-inner"><header class="dialog-head"><h2 id="dialog-title">'+title+'</h2>'+
+    '<button type="button" class="icon-btn" id="close-dialog" aria-label="Закрыть окно">'+icons.close+'</button></header>'+content+'</div>';
+  dialog.querySelector('#close-dialog').onclick=()=>dialog.close();
+  if(!dialog.open) dialog.showModal();
+}
+dialog.addEventListener('close',()=>{
+  if(previewUrl && !dialog.open) {URL.revokeObjectURL(previewUrl);previewUrl='';}
+});
+function clientPicker() {
+  openDialog('Выбрать клиента',field('clientSearch','Название, внутренний номер или ИНН','',{placeholder:'Поиск клиента…'})+
+    '<div class="results" id="client-results"></div><div class="form-actions">'+button('Добавить клиента',{id:'picker-add'})+'</div>');
+  const search=dialog.querySelector('#clientSearch');
+  const results=dialog.querySelector('#client-results');
+  function filter() {
+    const query=search.value.trim().toLocaleLowerCase('ru');
+    const available=desk.clients.filter(item=>[item.name,item.code,item.inn].join(' ').toLocaleLowerCase('ru').includes(query));
+    results.innerHTML=available.length?available.map(item=>'<button class="result" type="button" data-client="'+item.id+'"><strong>'+escape(item.name)+
+      '</strong><small>ИНН '+escape(item.inn)+(item.code?' · № '+escape(item.code):'')+(item.demo?' · Пример':'')+'</small></button>').join(''):
+      '<p class="muted empty">'+(query?'Клиент не найден.':'Список клиентов пуст.')+'</p>';
+  }
+  results.onclick=event=>{
+    const item=event.target.closest('[data-client]');
+    if(!item) return;
+    selectClient(item.dataset.client);
+  };
+  search.oninput=filter;
+  dialog.querySelector('#picker-add').onclick=()=>clientDialog(null,true);
+  filter();
+  search.focus();
+}
+function selectClient(id) {
+  draft.clientId=id;
+  delete fieldErrors.clientId;
+  invalidate();
+  dialog.close();
+  renderEditor();
+  document.querySelector('#clientId').focus();
+}
+function clientDialog(item,fromEditor=false) {
+  openDialog(item?'Редактировать клиента':'Добавить клиента','<form><div class="client-grid">'+
+    Object.entries(clientFields).map(([key,label])=>field(key,label,item?.[key],{prefix:'client-',numeric:key==='inn'||key==='kpp',
+      className:key==='name'||key==='address'?'full':'',max:{name:120,inn:12,kpp:9,code:35,address:210}[key]})).join('')+
+    '</div><p class="error" role="status" hidden></p><div class="form-actions">'+(fromEditor?button('К списку',{id:'back-to-picker'}):'')+
+    button('Сохранить клиента',{type:'submit',className:'primary'})+'</div></form>');
+  dialog.querySelector('#back-to-picker')?.addEventListener('click',clientPicker);
+  const form=dialog.querySelector('form');
+  clearFieldOnInput(form);
+  form.onsubmit=event=>{
+    event.preventDefault();
+    loading(event.submitter,'Сохранение…',async()=>{
+      try {
+        const saved=await api('/api/clients','POST',{id:item?.id,...formData(form)});
+        desk.clients=[...desk.clients.filter(client=>client.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+        if(fromEditor) selectClient(saved.id);
+        else {dialog.close();renderClients();}
+        showNotice('Клиент сохранён.');
+      } catch(problem) {
+        setFormErrors(form,problem.fields || {});
+        displayError(form.querySelector('p.error'),msg(problem));
+        form.querySelector('[aria-invalid="true"]')?.focus();
+      }
+    });
+  };
+  dialog.querySelector('#client-name').focus();
+}
+
+function requestDownload(blob,filename) {
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+function pdfFilename(resp) {
+  const token=resp.headers.get('Content-Disposition')?.split("filename*=UTF-8''")[1];
+  return token?decodeURIComponent(token):'Документ.pdf';
+}
+async function produce(release,control) {
+  if(issueBusy || updateAmounts()) return;
+  issueBusy=true;
+  updateAmounts();
+  const form=document.querySelector('#docform');
+  const error=document.querySelector('#doc-error');
+  displayError(error,'');
+  const epoch=pdfEpoch;
+  await loading(control,release?'Сохранение…':'Подготовка…',async()=>{
+    try {
+      const result=await api(release?'/api/issue':'/api/preview','POST',{...draft,previewRevision});
+      const blob=await result.blob();
+      if(release) {
+        requestDownload(blob,pdfFilename(result));
+        showNotice('Документ сохранён в истории.');
+        const type=draft.type;
+        const refreshed=await api('/api/workspace').catch(()=>null);
+        if(refreshed) desk=refreshed;
+        if(epoch===pdfEpoch && refreshed) {
+          draft=newDraft();
+          draft.type=type;
+          draft.number=desk.numbers[type];
+          dirty=false;
+          fieldErrors={};
+          previewRevision='';
+          if(page==='new') renderEditor();
+        }
+      } else if(epoch===pdfEpoch && page==='new') {
+        previewRevision=result.headers.get('X-PDF-Revision') || '';
+        if(previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl=URL.createObjectURL(blob);
+        openDialog('Предпросмотр PDF','<iframe title="Предпросмотр документа" src="'+previewUrl+'"></iframe>'+
+          '<div class="form-actions"><a class="btn" target="_blank" rel="noopener" href="'+previewUrl+'">Открыть в новой вкладке</a></div>','preview');
+      }
+    } catch(problem) {
+      if(epoch!==pdfEpoch || page!=='new') return;
+      fieldErrors=problem.fields || {};
+      setFormErrors(form,fieldErrors);
+      updateAmounts(problem.rows);
+      displayError(error,msg(problem));
+      document.querySelector('#view [aria-invalid="true"]')?.focus();
+      if(problem.error?.includes('после предпросмотра')) previewRevision='';
+    }
+  });
+  issueBusy=false;
+  updateAmounts();
+}
+function renderOrg() {
+  const view=document.querySelector('#view');
+  view.innerHTML='<form class="settings" id="org-form">'+(desk.org?.demo?'<p class="note">Здесь вымышленные реквизиты. Замените их перед выпуском рабочих документов.</p>':'')+
+    '<div class="settings-grid">'+Object.entries(orgFields).map(([key,label])=>field(key,label,desk.org?.[key],{
+      numeric:['inn','kpp','bik','account','correspondent'].includes(key),className:['name','address','bank'].includes(key)?'full':'',
+      max:{name:120,inn:12,kpp:9,address:210,bank:120,bik:9,account:20,correspondent:20}[key],
+    })).join('')+'</div><p class="error" role="status" hidden></p><div>'+button('Сохранить реквизиты',{type:'submit',className:'primary'})+'</div></form>';
+  const form=document.querySelector('#org-form');
+  clearFieldOnInput(form);
+  form.onsubmit=event=>{
+    event.preventDefault();
+    loading(event.submitter,'Сохранение…',async()=>{
+      try {
+        desk.org=await api('/api/org','PUT',formData(form));
+        if(page==='org') renderOrg();
+        showNotice('Реквизиты сохранены.');
+      } catch(problem) {
+        setFormErrors(form,problem.fields || {});
+        displayError(form.querySelector('p.error'),msg(problem));
+        form.querySelector('[aria-invalid="true"]')?.focus();
+      }
+    });
+  };
+}
+function renderClients() {
+  const view=document.querySelector('#view');
+  view.innerHTML='<section class="subpage" aria-label="Список клиентов"><div class="list-toolbar">'+
+    field('client-filter','Поиск клиента','',{placeholder:'Название, внутренний номер или ИНН…'})+button('Добавить клиента',{id:'new-client',className:'primary'})+
+    '</div><div class="table-viewport" tabindex="0" role="region" aria-label="Таблица клиентов">'+
+    '<table class="list"><thead><tr><th>Название</th><th>ИНН</th><th>Внутренний номер</th><th>Действие</th></tr></thead><tbody id="client-rows"></tbody></table></div></section>';
+  const input=view.querySelector('input');
+  const body=view.querySelector('tbody');
+  function filter() {
+    const query=input.value.trim().toLocaleLowerCase('ru');
+    const clients=desk.clients.filter(item=>[item.name,item.code,item.inn].join(' ').toLocaleLowerCase('ru').includes(query));
+    body.innerHTML=clients.length?clients.map(item=>'<tr><td>'+escape(item.name)+(item.demo?' <small class="muted">· Пример</small>':'')+
+      '</td><td class="num">'+escape(item.inn)+'</td><td class="num">'+escape(item.code || '—')+
+      '</td><td><button type="button" class="btn" data-edit="'+item.id+'">Редактировать</button></td></tr>').join(''):
+      '<tr><td colspan="4" class="empty">'+(query?'Клиент не найден.':'Клиентов пока нет.')+'</td></tr>';
+  }
+  input.oninput=filter;
+  body.onclick=event=>{
+    const control=event.target.closest('button[data-edit]');
+    if(control) clientDialog(desk.clients.find(item=>item.id===control.dataset.edit));
+  };
+  document.querySelector('#new-client').onclick=()=>clientDialog();
+  filter();
+}
+async function renderHistory() {
+  const view=document.querySelector('#view');
+  view.innerHTML='<section class="subpage" aria-label="Выпущенные документы"><div class="list-toolbar">'+
+    field('history-filter','Поиск документа','',{placeholder:'Номер или клиент…'})+'</div><div class="table-viewport" tabindex="0" role="region" aria-label="Таблица документов">'+
+    '<table class="list"><thead><tr><th>Тип</th><th>Номер</th><th>Дата</th><th>Клиент</th><th class="right">Сумма, ₽</th><th>Файл</th></tr></thead>'+
+    '<tbody><tr><td colspan="6" class="empty">Загрузка…</td></tr></tbody></table></div><p class="error" role="status" hidden></p></section>';
+  const input=view.querySelector('input');
+  const body=view.querySelector('tbody');
+  function filter() {
+    const query=input.value.trim().toLocaleLowerCase('ru');
+    const matches=historyRows.filter(item=>(item.number+' '+item.client).toLocaleLowerCase('ru').includes(query));
+    body.innerHTML=matches.length?matches.map(item=>'<tr><td>'+(item.type==='act'?'Акт':'Счёт')+'</td><td class="num">'+escape(item.number)+
+      '</td><td class="num">'+dateText(item.date)+'</td><td>'+escape(item.client)+'</td><td class="right num">'+money(item.total)+
+      '</td><td><a class="btn" href="/api/pdf/'+item.id+'" download>'+icons.download+'Скачать</a></td></tr>').join(''):
+      '<tr><td colspan="6" class="empty">'+(query?'По этому запросу ничего не найдено.':'Выпущенных документов пока нет.')+'</td></tr>';
+  }
+  try {
+    historyRows=await api('/api/history');
+    input.oninput=filter;
+    filter();
+  } catch(problem) {
+    body.innerHTML='';
+    displayError(view.querySelector('p.error'),msg(problem));
+  }
+}
+function passwordDialog() {
+  openDialog('Сменить пароль','<form>'+field('current','Текущий пароль','',{prefix:'pw-',type:'password',max:128,required:true,autocomplete:'current-password'})+
+    field('password','Новый пароль','',{prefix:'pw-',type:'password',max:128,required:true,autocomplete:'new-password'})+
+    '<p class="muted">Введите от 12 символов. На других устройствах потребуется войти заново.</p><p class="error" role="status" hidden></p>'+
+    '<div class="form-actions">'+button('Сменить пароль',{type:'submit',className:'primary'})+'</div></form>');
+  const form=dialog.querySelector('form');
+  form.onsubmit=event=>{
+    event.preventDefault();
+    loading(event.submitter,'Сохранение…',async()=>{
+      try {
+        await api('/api/password','POST',formData(form));
+        dialog.close();
+        showNotice('Пароль изменён.');
+      } catch(problem) {displayError(form.querySelector('p.error'),msg(problem));}
+    });
+  };
+  dialog.querySelector('#pw-current').focus();
+}
+
+const resetToken=new URL(location.href).searchParams.get('reset');
+if(resetToken) {
+  history.replaceState(null,'','/');
+  renderAuth('reset',resetToken);
+} else {
+  try {
+    const session=await api('/api/session');
+    sessionActive=session.signedIn;
+    if(session.signedIn && !session.first) await openDesk();
+    else renderAuth(session.first?'first':'login');
+  } catch(problem) {
+    renderAuth();
+    displayError(document.querySelector('#auth-error'),msg(problem));
+  }
+}

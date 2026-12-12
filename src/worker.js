@@ -1,0 +1,205 @@
+import { authenticate, digest, fail, handleAuth, json, setting } from './auth.js';
+import { clean, inspectRows, MAX_ROWS, TYPES, dateText } from './shared.js';
+import { makePDF } from './pdf.js';
+import { assets } from './assets.js';
+
+const uuid = /^[a-f0-9-]{36}$/;
+const issuerFields = {name:120,inn:12,kpp:9,address:210,bank:120,bik:9,correspondent:20,account:20};
+const clientFields = {name:120,inn:12,kpp:9,address:210,code:35};
+const indexes = ['invoice','act'];
+const exampleOrg = {name:'ИП Примеров Алексей Сергеевич',inn:'000000000001',kpp:'',address:'г. Примерск, ул. Учебная, д. 1',bank:'АО «Учебный банк»',bik:'000000001',correspondent:'00000000000000000002',account:'00000000000000000001',demo:true};
+const exampleClient = {name:'ООО «Маяк Маркет»',inn:'0000000001',address:'г. Примерск, ул. Северная, д. 12',kpp:'',code:'001',demo:true};
+
+function dateValid(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0,10)===value;
+}
+function fields(input,limits) {
+  return Object.fromEntries(Object.keys(limits).map(key=>[key,clean(input[key])]));
+}
+function validateParty(record,limits,org=false) {
+  const errors = {};
+  for(const [key,max] of Object.entries(limits)) if(record[key].length>max) errors[key]='Максимум '+max+' символов.';
+  if(!record.name) errors.name='Введите наименование.';
+  if(!/^\d{10}(?:\d{2})?$/.test(record.inn) || (org && record.inn.length!==12)) errors.inn=org?'Введите 12 цифр ИНН.':'Введите 10 или 12 цифр ИНН.';
+  if(record.kpp && !/^\d{9}$/.test(record.kpp)) errors.kpp='Введите 9 цифр КПП.';
+  if(org) {
+    if(!record.bank) errors.bank='Введите название банка.';
+    if(!record.address) errors.address='Введите адрес.';
+    if(!/^\d{9}$/.test(record.bik)) errors.bik='Введите 9 цифр БИК.';
+    if(!/^\d{20}$/.test(record.account)) errors.account='Введите 20 цифр расчётного счёта.';
+    if(record.correspondent && !/^\d{20}$/.test(record.correspondent)) errors.correspondent='Введите 20 цифр корреспондентского счёта.';
+  }
+  return errors;
+}
+async function initialize(env) {
+  if(env.DEMO_DATA!=='1') return;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO clients SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'demo_seeded') ON CONFLICT(id) DO NOTHING")
+      .bind('00000000-0000-4000-8000-000000000001',exampleClient.name,exampleClient.inn,JSON.stringify(exampleClient)),
+    env.DB.prepare("INSERT INTO settings SELECT 'org', ? WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'demo_seeded') ON CONFLICT(key) DO NOTHING")
+      .bind(JSON.stringify(exampleOrg)),
+    env.DB.prepare("INSERT OR IGNORE INTO settings VALUES ('demo_seeded', '1')"),
+  ]);
+}
+async function nextNumber(db,type) {
+  const top = await db.prepare('SELECT number, number_key FROM documents WHERE type = ? ORDER BY length(number_key) DESC, number_key DESC LIMIT 1')
+    .bind(type).first();
+  return top ? String(BigInt(top.number_key)+1n).padStart(top.number.length,'0') : '001';
+}
+function pdfResponse(bytes,fileName,hash,download=false) {
+  return new Response(bytes,{headers:{
+    'Content-Type':'application/pdf','Cache-Control':'private, no-store',
+    'Content-Disposition': (download?'attachment':'inline')+
+      "; filename=\"document.pdf\"; filename*=UTF-8''"+encodeURIComponent(fileName),
+    ...(hash ? {'X-PDF-Revision':hash}:{}),
+  }});
+}
+const filename = item => (item.type==='act'?'Акт':'Счёт')+' '+item.number+' от '+dateText(item.date)+'.pdf';
+const rowBytes = value => value instanceof ArrayBuffer ? value : Uint8Array.from(value);
+async function documentInput(body, db) {
+  const errors={};
+  if(!indexes.includes(body.type)) errors.type='Выберите тип документа.';
+  const number=clean(body.number);
+  if(!/^\d{1,20}$/.test(number)) errors.number='Введите от 1 до 20 цифр.';
+  const date=clean(body.date);
+  if(!dateValid(date)) errors.date='Укажите дату.';
+  const basis=clean(body.basis);
+  if(basis.length>240) errors.basis='Максимум 240 символов.';
+  const note=body.type==='invoice'?clean(body.waybillNumber):'';
+  const noteDate=body.type==='invoice'?clean(body.waybillDate):'';
+  const deadline=body.type==='invoice'?clean(body.deadline):'';
+  if(note.length>50) errors.waybillNumber='Максимум 50 символов.';
+  if(note && !dateValid(noteDate)) errors.waybillDate='Укажите дату накладной.';
+  if(noteDate && !note) errors.waybillNumber='Укажите номер накладной.';
+  if(deadline && !dateValid(deadline)) errors.deadline='Укажите дату оплаты.';
+  if(!Array.isArray(body.rows) || body.rows.length>MAX_ROWS) return {error:fail('В документе может быть до '+MAX_ROWS+' строк.')};
+  const {rows,errors:rowErrors,total}=inspectRows(body.rows);
+  if(!rows.length && !Object.keys(rowErrors).length) errors.rows='Добавьте хотя бы одну позицию.';
+  const client=uuid.test(body.clientId || '') ? await db.prepare('SELECT data FROM clients WHERE id = ?').bind(body.clientId).first('data') : null;
+  if(!client) errors.clientId='Выберите клиента.';
+  if(Object.keys(errors).length || Object.keys(rowErrors).length) {
+    return {error:fail('Проверьте выделенные поля.',422,{fields:errors,rows:rowErrors})};
+  }
+  const org=JSON.parse(await setting(db,'org') || 'null');
+  if(!org) return {error:fail('Сначала заполните реквизиты ИП.',422)};
+  return {data:{type:body.type,number,date,client:JSON.parse(client),org,rows,total,deadline,
+    basis:[basis,note && 'Накладная № '+note+' от '+dateText(noteDate)].filter(Boolean).join('. ')}};
+}
+async function issue(path,body,db) {
+  const releasing=path==='/api/issue';
+  if(releasing && !uuid.test(body.requestKey || '')) return fail('Обновите форму, чтобы выпустить документ.');
+  const {data,error}=await documentInput(body,db);
+  if(error) return error;
+  if(releasing) {
+    const earlier=await db.prepare('SELECT * FROM documents WHERE request_key = ?').bind(body.requestKey).first();
+    if(earlier) return pdfResponse(rowBytes(earlier.pdf),filename(earlier),await digest(rowBytes(earlier.pdf)),true);
+  }
+  const bytes=await makePDF(data);
+  const hash=await digest(bytes);
+  if(!releasing) return pdfResponse(bytes,filename(data),hash);
+  if(body.previewRevision && body.previewRevision!==hash) {
+    return fail('Данные изменились после предпросмотра. Откройте его заново.',409);
+  }
+  if(bytes.length>1750000) return fail('PDF слишком большой. Разделите позиции на два документа.',422);
+  const id=crypto.randomUUID();
+  const numberKey=BigInt(data.number).toString();
+  const result=await db.prepare(`INSERT OR IGNORE INTO documents
+    (id, type, number, number_key, date, client, total, pdf, request_key)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id,data.type,data.number,numberKey,data.date,data.client.name,
+      String(data.total),bytes.buffer,body.requestKey).run();
+  if(result.meta.changes!==1) {
+    const prior=await db.prepare('SELECT * FROM documents WHERE request_key = ?').bind(body.requestKey).first();
+    if(prior) return pdfResponse(rowBytes(prior.pdf),filename(prior),await digest(rowBytes(prior.pdf)),true);
+    return fail('Этот номер уже занят. Укажите другой.',409,{fields:{number:'Этот номер уже занят.'}});
+  }
+  return pdfResponse(bytes,filename(data),hash,true);
+}
+
+async function api(request, env, url) {
+  const { DB } = env;
+  const path = url.pathname;
+  const method=request.method;
+  if(method!=='GET' && method!=='POST' && method!=='PUT') return fail('Метод недоступен.',405);
+  let body={};
+  if(method!=='GET') {
+    const origin=request.headers.get('Origin');
+    if(origin && origin!==url.origin && origin!==env.SITE_ORIGIN) return fail('Запрос отклонён.',403);
+    if(!request.headers.get('Content-Type')?.startsWith('application/json')) return fail('Ожидается JSON.',415);
+    if(Number(request.headers.get('Content-Length'))>200000) return fail('Слишком много данных.',413);
+    try {
+      const raw=await request.text();
+      if(raw.length>200000) return fail('Слишком много данных.',413);
+      body=JSON.parse(raw);
+      if(!body || typeof body!=='object' || Array.isArray(body)) return fail('Ожидается объект JSON.');
+    } catch { return fail('Не удалось прочитать данные.'); }
+  }
+  if(method==='POST') {
+    const auth=await handleAuth(path,request,env,body);
+    if(auth) return auth;
+  }
+  const session=await authenticate(request,env);
+  if(path==='/api/session' && method==='GET') return json({signedIn:!!session,first:session?.first || false});
+  if(!session) return fail('Войдите, чтобы продолжить.',401);
+  if(session.first) return fail('Смените временный пароль, чтобы продолжить.',403);
+  if(path==='/api/workspace' && method==='GET') {
+    await initialize(env);
+    const listing=await DB.prepare('SELECT id,data FROM clients ORDER BY rowid DESC').all();
+    const [invoice,act]=await Promise.all(indexes.map(type=>nextNumber(DB,type)));
+    return json({
+      clients:listing.results.map(item=>({...JSON.parse(item.data),id:item.id})).sort((a,b)=>a.name.localeCompare(b.name,'ru')),
+      org:JSON.parse(await setting(DB,'org') || 'null'),
+      numbers:{invoice,act},
+    });
+  }
+  if(path==='/api/org' && method==='PUT') {
+    const record=fields(body,issuerFields);
+    const errors=validateParty(record,issuerFields,true);
+    if(Object.keys(errors).length) return fail('Проверьте поля.',422,{fields:errors});
+    await DB.prepare("INSERT INTO settings VALUES ('org', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .bind(JSON.stringify(record)).run();
+    return json(record);
+  }
+  if(path==='/api/clients' && method==='POST') {
+    const record=fields(body,clientFields);
+    const errors=validateParty(record,clientFields);
+    if(Object.keys(errors).length) return fail('Проверьте поля.',422,{fields:errors});
+    const id=clean(body.id) || crypto.randomUUID();
+    if(!uuid.test(id)) return fail('Неверный идентификатор клиента.');
+    await DB.prepare('INSERT INTO clients VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, inn = excluded.inn, data = excluded.data')
+      .bind(id,record.name,record.inn,JSON.stringify(record)).run();
+    return json({...record,id});
+  }
+  if(path==='/api/history' && method==='GET') {
+    const query=clean(url.searchParams.get('q')).toLocaleLowerCase('ru').slice(0,120);
+    const rows=await DB.prepare('SELECT id,type,number,date,client,total FROM documents ORDER BY created DESC, rowid DESC').all();
+    return json(rows.results.filter(item=>!query || (item.number+' '+item.client).toLocaleLowerCase('ru').includes(query)));
+  }
+  if(path.startsWith('/api/pdf/') && method==='GET') {
+    const id=path.slice('/api/pdf/'.length);
+    if(!uuid.test(id)) return fail('Документ не найден.',404);
+    const item=await DB.prepare('SELECT * FROM documents WHERE id = ?').bind(id).first();
+    return item ? pdfResponse(rowBytes(item.pdf),filename(item),null,true) : fail('Документ не найден.',404);
+  }
+  if((path==='/api/issue' || path==='/api/preview') && method==='POST') return issue(path,body,DB);
+  return fail('Страница не найдена.',404);
+}
+
+export default {
+  async fetch(request,env) {
+    const url=new URL(request.url);
+    try {
+      if(url.pathname.startsWith('/api/')) return await api(request,env,url);
+      const asset=assets[url.pathname==='/'?'/index.html':url.pathname];
+      if(!asset || !['GET','HEAD'].includes(request.method)) return new Response('Страница не найдена.',{status:404});
+      return new Response(request.method==='HEAD'?null:asset.data,{headers:{
+        'Content-Type':asset.type,'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
+        'Cache-Control':asset.type.startsWith('font')?'public, max-age=86400':'no-cache',
+        'Content-Security-Policy':"default-src 'self'; style-src 'self'; script-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'self'",
+      }});
+    } catch(error) {
+      console.error('Reestr:',error.message);
+      return fail('Не удалось выполнить операцию. Попробуйте ещё раз.',500);
+    }
+  },
+};
