@@ -252,19 +252,15 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
   .navigation[open] {animation:slide-menu .18s cubic-bezier(.23,1,.32,1)}
   @keyframes slide-menu {from {transform:translateX(-100%)} to {transform:none}}
 }
-.catalog-check,.result.catalog-choice {display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:14px}
-.catalog-check input,.catalog-choice input {accent-color:var(--accent);margin-top:4px;flex:none}
+.result.catalog-choice {display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:14px}
+.catalog-choice input {accent-color:var(--accent);margin-top:4px;flex:none}
 .catalog-choice small {display:block}
-.catalog-mapping,.catalog-issues {max-height:210px;overflow:auto;overscroll-behavior:contain}
-.catalog-map-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:9px;padding:5px 0;font-size:13px}
-.catalog-map-row label {overflow-wrap:anywhere;min-width:0}
-.catalog-map-row small {display:block;color:var(--muted)}
+.catalog-issues {max-height:210px;overflow:auto;overscroll-behavior:contain}
 .catalog-issues ul {margin:0;padding-left:22px}
 .catalog-preview-table {min-width:0;table-layout:fixed}
 .catalog-preview-table caption {text-align:left;padding:7px 10px;color:var(--muted)}
 .catalog-preview-table th {white-space:normal}
-.catalog-preview-table th:first-child {width:42%}
-.catalog-preview-table th:nth-child(2) {width:28%}
+.catalog-preview-table th:nth-child(2) {width:35%}
 .catalog-preview-table td,.catalog-preview-table th {padding:7px}
 .client-picker-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
 .clients-list th:last-child {width:1%;text-align:right}

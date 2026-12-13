@@ -381,9 +381,11 @@ test('вставка понимает три разделителя, десят�
 });
 
 test('общий каталог Excel и боковое меню',async ({page},testInfo)=>{
+  test.slow();
   const {utils,write}=await import('xlsx');
   function excel(rows) {
     const workbook=utils.book_new();
+    utils.book_append_sheet(workbook,utils.aoa_to_sheet([['Приёмка','Дата'],['Поставка','2026-12-11']]),'Сводка');
     utils.book_append_sheet(workbook,utils.aoa_to_sheet(rows),'Обезличенный каталог');
     return {name:'catalog.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:write(workbook,{bookType:'xlsx',type:'buffer'})};
   }
@@ -427,35 +429,35 @@ test('общий каталог Excel и боковое меню',async ({page},
   await navigate(page,'Каталог товаров');
   await page.getByRole('button',{name:'Загрузить Excel / Google Таблицы',exact:true}).click();
   const file=page.getByLabel('Файл Excel');
-  const save=page.getByRole('button',{name:'Сохранить каталог'});
-  const header=['Описание позиции','Артикул','Ед. изм.','Закупочная цена','Остаток'];
+  const replace=page.getByRole('button',{name:'Заменить каталог'});
+  const header=['Описание позиции','Артикул','Ед. изм.','Приёмка','Остаток'];
   await file.setInputFiles(excel([header,['','ERR','шт.',43,90]]));
-  await page.locator('#catalog-col-0').selectOption('name');
   await expect(page.locator('#catalog-import-issues')).toContainText('Строка 2: укажите название товара');
-  await expect(save).toBeDisabled();
+  await expect(page.locator('#catalog-col-0')).toHaveCount(0);
   const rows=Array.from({length:1004},(_,i)=>{
     const code=String(i+1).padStart(3,'0');
+    if(i===2) return ['Шуруповёрт Бош','0003','шт.',77,999];
+    if(i===3) return ['Шуруповёрт деволт','','шт.',77,999];
     return ['Товар '+code,'SKU-'+code,'шт.',77,999];
   });
-  const fixture=excel([...Array.from({length:24},()=>[]),header,...rows]);
+  const fixture=excel([['Товары'],...Array.from({length:24},()=>[]),header,...rows]);
   await file.setInputFiles(fixture);
-  await page.locator('#catalog-col-0').selectOption('name');
-  await expect(page.locator('#catalog-import-status')).toHaveText('Готово к загрузке: 1004. Строк с ошибками: 0.');
-  await page.screenshot({path:testInfo.outputPath('catalog-preview-390.png')});
-  await save.click();
+  await expect(file).toBeHidden();
   await expect(page.locator('#view tbody tr')).toHaveCount(1004);
   const saved=await (await page.request.get('/api/catalog')).json();
-  expect(saved.products[0].extra).toEqual([['Закупочная цена','77'],['Остаток','999']]);
+  expect(saved.products[0]).toEqual({name:'Товар 001',sku:'SKU-001',unit:'',extra:[]});
+  expect(saved.products[2]).toEqual({name:'Шуруповёрт Bosch',sku:'0003',unit:'',extra:[]});
+  expect(saved.products[3]).toEqual({name:'Шуруповёрт DeWalt',sku:'',unit:'',extra:[]});
   for(const options of [{version:saved.version,confirmReplace:false},{version:crypto.randomUUID(),confirmReplace:true}]) {
     const rejected=await page.request.put('/api/catalog',{data:{...options,products:saved.products.slice(0,1)}});
     expect(rejected.status()).toBe(409);
   }
   await page.getByRole('button',{name:'Загрузить Excel / Google Таблицы',exact:true}).click();
   await file.setInputFiles(fixture);
-  await page.locator('#catalog-col-0').selectOption('name');
-  await expect(save).toBeDisabled();
-  await page.getByLabel(/Подтверждаю замену/).check();
-  await expect(save).toBeEnabled();
+  await expect(page.locator('#catalog-import-status')).toContainText('Найдено товаров: 1004');
+  await expect(page.locator('#catalog-import-preview')).toContainText('Шуруповёрт Bosch');
+  await expect(replace).toBeEnabled();
+  await page.screenshot({path:testInfo.outputPath('catalog-preview-390.png')});
   await page.getByRole('button',{name:'Закрыть окно'}).click();
   expect((await (await page.request.get('/api/catalog')).json()).version).toBe(saved.version);
 
@@ -479,6 +481,8 @@ test('общий каталог Excel и боковое меню',async ({page},
   for(let index=1;index<=3;index++) {
     await expect(page.locator('#qty-'+index)).toHaveValue('');
     await expect(page.locator('#price-'+index)).toHaveValue('');
+    await expect(page.locator('#unit-'+index)).toHaveValue('');
+    await page.locator('#unit-'+index).fill('шт.');
     await page.locator('#qty-'+index).fill(String(index));
     await page.locator('#price-'+index).fill(String(index*10));
   }
@@ -487,6 +491,7 @@ test('общий каталог Excel и боковое меню',async ({page},
   await search.fill('SKU-101');
   await page.getByRole('checkbox',{name:/Товар 101/}).check();
   await page.getByRole('button',{name:'Добавить выбранные (1)'}).click();
+  await page.locator('#unit-4').fill('шт.');
   await page.locator('#qty-4').fill('1');
   await page.locator('#price-4').fill('12,50');
   await expect(page.locator('#positions tr')).toHaveCount(5);

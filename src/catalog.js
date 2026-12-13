@@ -3,6 +3,21 @@ import { clean } from './shared.js';
 export const CATALOG_LIMIT=1004;
 export const CATALOG_BYTE_LIMIT=2500000;
 const fields={name:240,sku:200,unit:60};
+const brands=[
+  [/bosch|бош|босх/giu,'Bosch'],
+  [/de[\s-]*walt|де[\s-]*волт|де[\s-]*уолт|де[\s-]*валт/giu,'DeWalt'],
+  [/makita|макита/giu,'Makita'],
+  [/metabo|метабо/giu,'Metabo'],
+  [/milwaukee|милуоки|милуке/giu,'Milwaukee'],
+].map(([brand,spelling])=>[new RegExp('(?<![\\p{L}\\p{N}])(?:'+brand.source+')(?![\\p{L}\\p{N}])',brand.flags),spelling]);
+
+export function normalizeProductName(value) {
+  let name=clean(value);
+  for(const [brand,spelling] of brands) {
+    name=name.replace(brand,spelling);
+  }
+  return name;
+}
 
 export function productErrors(product) {
   const issues=[];
@@ -17,7 +32,7 @@ export function sanitizeProduct(input) {
   if(!input || typeof input!=='object' || Array.isArray(input) ||
     !['name','sku','unit'].every(key=>typeof input[key]==='string') ||
     !Array.isArray(input.extra) || input.extra.length>128) return null;
-  const product={name:clean(input.name),sku:clean(input.sku),unit:clean(input.unit),extra:[]};
+  const product={name:normalizeProductName(input.name),sku:clean(input.sku),unit:clean(input.unit),extra:[]};
   if(productErrors(product).length) return null;
   for(const field of input.extra) {
     if(!Array.isArray(field) || field.length!==2 || field.some(value=>typeof value!=='string') || !clean(field[0])) return null;
