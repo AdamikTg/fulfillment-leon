@@ -1,3 +1,4 @@
+import { CATALOG_LIMIT, sanitizeProduct } from './catalog.js';
 import { authenticate, digest, fail, handleAuth, json, setting } from './auth.js';
 import { clean, inspectRows, MAX_ROWS, TYPES, dateText } from './shared.js';
 import { makePDF } from './pdf.js';
@@ -57,7 +58,7 @@ function pdfResponse(bytes,fileName,hash,download=false) {
 }
 const filename = item => (item.type==='act'?'Акт':'Счёт')+' '+item.number+' от '+dateText(item.date)+'.pdf';
 const rowBytes = value => value instanceof ArrayBuffer ? value : Uint8Array.from(value);
-async function documentInput(body, db) {
+async function documentInput(body, db, replay=false) {
   const errors={};
   if(!indexes.includes(body.type)) errors.type='Выберите тип документа.';
   const number=clean(body.number);
@@ -76,8 +77,9 @@ async function documentInput(body, db) {
   if(!Array.isArray(body.rows) || body.rows.length>MAX_ROWS) return {error:fail('В документе может быть до '+MAX_ROWS+' строк.')};
   const {rows,errors:rowErrors,total}=inspectRows(body.rows);
   if(!rows.length && !Object.keys(rowErrors).length) errors.rows='Добавьте хотя бы одну позицию.';
-  const client=uuid.test(body.clientId || '') ? await db.prepare('SELECT data FROM clients WHERE id = ?').bind(body.clientId).first('data') : null;
-  if(!client) errors.clientId='Выберите клиента.';
+  const validClientId=uuid.test(body.clientId || '');
+  const client=validClientId && !replay ? await db.prepare('SELECT data FROM clients WHERE id = ?').bind(body.clientId).first('data') : null;
+  if(!validClientId || (!client && !replay)) errors.clientId='Выберите клиента.';
   if(Object.keys(errors).length || Object.keys(rowErrors).length) {
     return {error:fail('Проверьте выделенные поля.',422,{fields:errors,rows:rowErrors})};
   }
@@ -89,12 +91,10 @@ async function documentInput(body, db) {
 async function issue(path,body,db) {
   const releasing=path==='/api/issue';
   if(releasing && !uuid.test(body.requestKey || '')) return fail('Обновите форму, чтобы выпустить документ.');
-  const {data,error}=await documentInput(body,db);
+  const earlier=releasing ? await db.prepare('SELECT * FROM documents WHERE request_key = ?').bind(body.requestKey).first() : null;
+  const {data,error}=await documentInput(body,db,Boolean(earlier));
   if(error) return error;
-  if(releasing) {
-    const earlier=await db.prepare('SELECT * FROM documents WHERE request_key = ?').bind(body.requestKey).first();
-    if(earlier) return pdfResponse(rowBytes(earlier.pdf),filename(earlier),await digest(rowBytes(earlier.pdf)),true);
-  }
+  if(earlier) return pdfResponse(rowBytes(earlier.pdf),filename(earlier),await digest(rowBytes(earlier.pdf)),true);
   const bytes=await makePDF(data);
   const hash=await digest(bytes);
   if(!releasing) return pdfResponse(bytes,filename(data),hash);
@@ -106,8 +106,9 @@ async function issue(path,body,db) {
   const numberKey=BigInt(data.number).toString();
   const result=await db.prepare(`INSERT INTO documents
     (id, type, number, number_key, date, client, total, pdf, request_key)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).bind(id,data.type,data.number,numberKey,data.date,data.client.name,
-      String(data.total),bytes.buffer,body.requestKey).run();
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM clients WHERE id = ?)
+    ON CONFLICT DO NOTHING`).bind(id,data.type,data.number,numberKey,data.date,data.client.name,
+      String(data.total),bytes.buffer,body.requestKey,body.clientId).run();
   if(result.meta.changes!==1) {
     const prior=await db.prepare('SELECT * FROM documents WHERE request_key = ?').bind(body.requestKey).first();
     if(prior) return pdfResponse(rowBytes(prior.pdf),filename(prior),await digest(rowBytes(prior.pdf)),true);
@@ -126,10 +127,12 @@ async function api(request, env, url) {
     const origin=request.headers.get('Origin');
     if(origin && origin!==url.origin && origin!==env.SITE_ORIGIN) return fail('Запрос отклонён.',403);
     if(!request.headers.get('Content-Type')?.startsWith('application/json')) return fail('Ожидается JSON.',415);
-    if(Number(request.headers.get('Content-Length'))>200000) return fail('Слишком много данных.',413);
+    const bodyLimit=path==='/api/catalog' ? 900000 :
+      path==='/api/issue' || path==='/api/preview' ? 524288 : 200000;
+    if(Number(request.headers.get('Content-Length'))>bodyLimit) return fail('Слишком много данных.',413);
     try {
       const raw=await request.text();
-      if(raw.length>200000) return fail('Слишком много данных.',413);
+      if(raw.length>bodyLimit) return fail('Слишком много данных.',413);
       body=JSON.parse(raw);
       if(!body || typeof body!=='object' || Array.isArray(body)) return fail('Ожидается объект JSON.');
     } catch { return fail('Не удалось прочитать данные.'); }
@@ -142,6 +145,30 @@ async function api(request, env, url) {
   if(path==='/api/session' && method==='GET') return json({signedIn:!!session,first:session?.first || false});
   if(!session) return fail('Войдите, чтобы продолжить.',401);
   if(session.first) return fail('Смените временный пароль, чтобы продолжить.',403);
+  if(path==='/api/catalog' && method==='GET') {
+    return json(JSON.parse(await setting(DB,'catalog') || 'null') || {version:null,products:[]});
+  }
+  if(path==='/api/catalog' && method==='PUT') {
+    if(!Array.isArray(body.products) || !body.products.length || body.products.length>CATALOG_LIMIT) {
+      return fail('В каталоге должно быть от 1 до '+CATALOG_LIMIT+' товаров.',422);
+    }
+    const products=body.products.map(sanitizeProduct);
+    if(products.some(item=>!item)) return fail('Проверьте данные товаров.',422);
+    if(body.version!==null && (typeof body.version!=='string' || !uuid.test(body.version))) return fail('Обновите каталог и повторите загрузку.',409);
+    if(body.version && body.confirmReplace!==true) return fail('Подтвердите замену каталога.',409);
+    const catalog={version:crypto.randomUUID(),products};
+    const value=JSON.stringify(catalog);
+    if(new TextEncoder().encode(value).length>850000) return fail('Каталог слишком большой. Сократите объём дополнительных данных.',413);
+    const current=await setting(DB,'catalog');
+    const currentVersion=JSON.parse(current || 'null')?.version ?? null;
+    const stale=()=>fail('Каталог уже обновили. Закройте окно, обновите страницу и повторите загрузку.',409);
+    if(currentVersion!==body.version) return stale();
+    const query=current===null
+      ? DB.prepare("INSERT INTO settings VALUES ('catalog', ?) ON CONFLICT(key) DO NOTHING").bind(value)
+      : DB.prepare("UPDATE settings SET value=? WHERE key='catalog' AND value=?").bind(value,current);
+    if((await query.run()).meta.changes!==1) return stale();
+    return json(catalog);
+  }
   if(path==='/api/workspace' && method==='GET') {
     await initialize(env);
     const listing=await DB.prepare('SELECT id,data FROM clients ORDER BY rowid DESC').all();
@@ -164,11 +191,20 @@ async function api(request, env, url) {
     const record=fields(body,clientFields);
     const errors=validateParty(record,clientFields);
     if(Object.keys(errors).length) return fail('Проверьте поля.',422,{fields:errors});
-    const id=clean(body.id) || crypto.randomUUID();
+    const existingId=clean(body.id);
+    const id=existingId || crypto.randomUUID();
     if(!uuid.test(id)) return fail('Неверный идентификатор клиента.');
-    await DB.prepare('INSERT INTO clients (id,name,inn,data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, inn = excluded.inn, data = excluded.data')
-      .bind(id,record.name,record.inn,JSON.stringify(record)).run();
+    const statement=existingId
+      ? DB.prepare('UPDATE clients SET name=?, inn=?, data=? WHERE id=?').bind(record.name,record.inn,JSON.stringify(record),id)
+      : DB.prepare('INSERT INTO clients (id,name,inn,data) VALUES (?, ?, ?, ?)').bind(id,record.name,record.inn,JSON.stringify(record));
+    if((await statement.run()).meta.changes!==1) return fail('Клиент уже удалён.',404);
     return json({...record,id});
+  }
+  if(path==='/api/clients/remove' && method==='POST') {
+    const id=clean(body.id);
+    if(!uuid.test(id)) return fail('Неверный идентификатор клиента.');
+    await DB.prepare('DELETE FROM clients WHERE id = ?').bind(id).run();
+    return json({id});
   }
   if(path==='/api/history' && method==='GET') {
     const query=clean(url.searchParams.get('q')).toLocaleLowerCase('ru').slice(0,120);

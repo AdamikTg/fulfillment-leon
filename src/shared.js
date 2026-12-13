@@ -1,4 +1,4 @@
-export const MAX_ROWS = 150;
+export const MAX_ROWS = 500;
 export const TYPES = { invoice: 'Счёт на оплату', act: 'Акт выполненных работ' };
 export const columns = [
   { key: 'name', label: 'Наименование', placeholder: 'Название услуги' },
@@ -78,8 +78,80 @@ const headerNames = [
 const normalize = value => clean(value).toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]+/g, ' ').trim();
 const sameRow = (a,b) => a.length===b.length && a.every((value,index)=>value===b[index]);
 
+function splitDelimited(text, separator) {
+  const grid=[];
+  let row=[],value='',quoted=false;
+  for(let index=0;index<text.length;index++) {
+    const char=text[index];
+    if(quoted) {
+      if(char==='"' && text[index+1]==='"') {
+        value+='"';
+        index++;
+      } else if(char==='"') quoted=false;
+      else value+=char;
+    } else if(char==='"' && !value.trim()) {
+      value='';
+      quoted=true;
+    } else if(char===separator || char==='\n' || char==='\r') {
+      row.push(value);
+      value='';
+      if(char!==separator) {
+        grid.push(row);
+        row=[];
+        if(char==='\r' && text[index+1]==='\n') index++;
+      }
+    } else value+=char;
+  }
+  grid.push([...row,value]);
+  const first=grid.findIndex(row=>row.some(cell=>clean(cell)));
+  return {grid,first,quoted,separator};
+}
+
+function restoreCommaDecimals(values,width,qty,unit,price) {
+  const candidates=[];
+  for(const mergeQty of [false,true]) {
+    for(const mergePrice of [false,true]) {
+      if(values.length-width!==Number(mergeQty)+Number(mergePrice)) continue;
+      const row=[];
+      let offset=0;
+      for(let index=0;index<width;index++) {
+        const value=values[offset++];
+        if((index===qty && mergeQty) || (index===price && mergePrice)) {
+          const fraction=values[offset++].trim();
+          row.push(/^\d{1,6}$/.test(fraction)?value.trim()+','+fraction:null);
+        } else row.push(value);
+      }
+      if(row.includes(null) || !decimal(row[qty]) || !decimal(row[price]) ||
+        !clean(row[unit]) || decimal(row[unit])) continue;
+      candidates.push(row);
+    }
+  }
+  return candidates.length===1 ? candidates[0] : null;
+}
+
 export function parsePaste(text) {
-  const grid=text.replace(/^\ufeff/, '').split(/\r?\n/).map(line=>line.split('\t'));
+  const variants=['\t',';',','].map(separator=>splitDelimited(text.replace(/^\ufeff/,''),separator));
+  const firstRow=variant=>variant.grid[variant.first] || [];
+  const withHeader=variant=>headerNames.every(names=>firstRow(variant).some(value=>names.includes(normalize(value))));
+  const selected=variants.find(withHeader)
+    || variants.find(variant=>firstRow(variant).length>=columns.length)
+    || variants.find(variant=>variant.grid.some(row=>row.length>1 && row.some(value=>clean(value))))
+    || variants[0];
+  const {grid,first,quoted,separator}=selected;
+  if(quoted) throw Error('Закройте кавычки в ячейке или скопируйте таблицу заново.');
+  if(separator===',') {
+    const header=withHeader(selected);
+    const headerRow=firstRow(selected).map(normalize);
+    const [qty,unit,price]=header ? headerNames.slice(1).map(names=>headerRow.findIndex(value=>names.includes(value))) : [1,2,3];
+    const width=header ? headerRow.length : columns.length;
+    for(let index=first+(header?1:0);index<grid.length;index++) {
+      const row=grid[index];
+      if(row.length<=width) continue;
+      const fixed=restoreCommaDecimals(row,width,qty,unit,price);
+      if(!fixed) throw Error('Строка '+(index+1)+': возьмите значения с запятыми в кавычки или используйте точку с запятой.');
+      grid[index]=fixed;
+    }
+  }
   return parseGrid(grid,'Скопируйте строки из таблицы.');
 }
 

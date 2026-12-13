@@ -1,9 +1,11 @@
+import { createCatalog } from './catalog.js';
+import { navigationMarkup, bindNavigation } from './navigation.js';
 import { clean, columns, dateText, emptyRow, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
 
 const app=document.querySelector('#app');
 const dialog=document.querySelector('#dialog');
 const notice=document.querySelector('#notice');
-const routes={new:'Новый документ',history:'История',clients:'Клиенты',org:'Реквизиты ИП'};
+const routes={new:'Новый документ',history:'История',clients:'Клиенты',catalog:'Каталог товаров',org:'Реквизиты ИП'};
 const clientFields={name:'Название',inn:'ИНН',kpp:'КПП',code:'Внутренний номер',address:'Адрес'};
 const orgFields={name:'Наименование ИП',inn:'ИНН',kpp:'КПП',address:'Адрес',bank:'Банк',bik:'БИК',account:'Расчётный счёт',correspondent:'Корреспондентский счёт'};
 const escape = value => String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
@@ -13,7 +15,7 @@ const icons={
   down:'<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>',
 };
 const brandImage=new URL('./mark.svg',import.meta.url).href;
-const brand='<div class="brand"><img src="'+brandImage+'" width="36" height="36" alt=""> <span>Фулфилмент</span></div>';
+const brand='<img src="'+brandImage+'" width="36" height="36" alt=""> <span>Фулфилмент</span>';
 const freshRows = () => Array.from({length:3},emptyRow);
 const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const newDraft = () => ({
@@ -127,7 +129,7 @@ function renderAuth(mode='login',token='') {
     recover:['<h2>Восстановление пароля</h2>',email,'Отправить ссылку','Вернуться ко входу'],
     reset:['<h2>Новый пароль</h2><p class="muted">Введите пароль от 12 символов.</p>',password,'Сохранить пароль','Вернуться ко входу'],
   }[mode];
-  app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Вход в Фулфилмент"><h1>'+brand.replace('<div class="brand">','<span class="brand">').replace('</div>','</span>')+'</h1>'+
+  app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Вход в Фулфилмент"><h1><span class="brand">'+brand+'</span></h1>'+
     content[0]+'<form id="auth-form">'+content[1]+'<p class="error" role="status" id="auth-error" hidden></p>'+
     button(content[2],{type:'submit',className:'primary'})+'</form>'+button(content[3],{id:'auth-back',className:'flat'})+'</section></main>';
   const form=document.querySelector('#auth-form');
@@ -170,16 +172,17 @@ async function openDesk() {
   history.replaceState(null,'','#new');
   openPage('new');
 }
+const catalog=createCatalog({api,dialog,openDialog,escape,field,button,displayError,msg,showNotice});
+
 function openPage(target) {
   page=routes[target]?target:'new';
   document.title=routes[page]+' — Фулфилмент';
-  app.innerHTML='<div class="shell"><aside class="rail">'+brand+
-    '<nav aria-label="Разделы">'+Object.entries(routes).map(([id,label])=>'<a href="#'+id+'"'+(id===page?' aria-current="page"':'')+'>'+label+'</a>').join('')+
-    '</nav><div class="rail-actions">'+button('Сменить пароль',{id:'password',className:'flat'})+button('Выйти',{id:'logout',className:'flat'})+
-    '</div></aside><main id="main" class="work" tabindex="-1"><header class="page-head"><div><h1>'+routes[page]+'</h1>'+
+  app.innerHTML='<div class="shell">'+navigationMarkup(brand,routes,page)+
+    '<main id="main" class="work" tabindex="-1"><header class="page-head"><div><h1>'+routes[page]+'</h1>'+
     '</div></header><div id="view"></div></main></div>';
-  document.querySelector('#password').onclick=passwordDialog;
+  const menu=bindNavigation(app);
   document.querySelector('#logout').onclick=()=>{
+    menu.close();
     if(dirty) {
       openDialog('Выйти из Фулфилмента?', '<p class="muted">Несохранённые позиции и поля документа будут потеряны.</p>'+
         '<div class="form-actions">'+button('Продолжить работу',{id:'keep-working'})+button('Выйти',{id:'exit-desk',className:'primary'})+'</div>');
@@ -190,6 +193,7 @@ function openPage(target) {
   if(page==='new') renderEditor();
   if(page==='history') renderHistory();
   if(page==='clients') renderClients();
+  if(page==='catalog') catalog.render(document.querySelector('#view'));
   if(page==='org') renderOrg();
 }
 async function logout() {
@@ -229,7 +233,7 @@ function renderEditor() {
     (draft.type==='invoice'?'<div class="invoice-fields">'+field('waybillNumber','Номер накладной',draft.waybillNumber,{max:50,placeholder:'При наличии'})+
       field('waybillDate','Дата накладной',draft.waybillDate,{type:'date'})+field('deadline','Срок оплаты',draft.deadline,{type:'date'})+'</div>':'')+
     '</form><div class="table-head"><h2 id="positions-title">Позиции</h2><div class="table-tools">'+
-    button('Вставить из таблицы',{id:'paste'})+button('Добавить строку',{id:'add-row'})+button('Импорт файла',{id:'import-file'})+'</div></div>'+
+    button('Вставить из таблицы',{id:'paste'})+button('Добавить строку',{id:'add-row'})+button('Импорт файла',{id:'import-file'})+button('Выбрать из каталога',{id:'pick-catalog'})+'</div></div>'+
     '<div class="table-viewport" tabindex="0" role="region" aria-labelledby="positions-title"><table class="positions"><colgroup><col class="idx"><col><col class="qty"><col class="unit"><col class="price"><col class="sum"><col class="remove"></colgroup>'+
     '<thead><tr><th scope="col">№</th>'+columns.map(item=>'<th scope="col"'+(['qty','price'].includes(item.key)?' class="right"':'')+'>'+item.label+'</th>').join('')+
     '<th scope="col" class="right">Сумма, ₽</th><th scope="col"><span class="visually-hidden">Удаление строки</span></th></tr></thead><tbody id="positions"></tbody></table></div>'+
@@ -259,9 +263,10 @@ function renderEditor() {
     renderEditor();
     document.querySelector('input[name="type"]:checked').focus();
   });
-  document.querySelector('#clientId').onclick=clientPicker;
+  document.querySelector('#clientId').onclick=()=>clientPicker();
   document.querySelector('#paste').onclick=()=>pasteDialog();
   document.querySelector('#import-file').onclick=importDialog;
+  document.querySelector('#pick-catalog').onclick=()=>catalog.pick(addPositions);
   document.querySelector('#add-row').onclick=()=>{
     if(draft.rows.length>=MAX_ROWS) return showNotice('Максимум '+MAX_ROWS+' строк.');
     draft.rows.push(emptyRow());
@@ -466,19 +471,57 @@ function openDialog(title,content,kind='') {
 dialog.addEventListener('close',()=>{
   if(previewUrl && !dialog.open) {URL.revokeObjectURL(previewUrl);previewUrl='';}
 });
-function clientPicker() {
-  openDialog('Выбрать клиента',field('clientSearch','Название, внутренний номер или ИНН','',{placeholder:'Поиск клиента…'})+
+function clientRemoveButton(item) {
+  return '<button type="button" class="icon-btn client-remove" title="Удалить клиента" data-remove-client="'+item.id+'" aria-label="Удалить клиента '+escape(item.name)+'">'+icons.close+'</button>';
+}
+function confirmClientDeletion(item,onDeleted,onCancel=()=>dialog.close()) {
+  openDialog('Удалить клиента?', '<p class="muted">Клиент «'+escape(item.name)+'» будет удалён из списка. Выпущенные документы останутся в истории.</p>'+
+    '<p class="error" role="status" hidden></p><div class="form-actions">'+button('Отмена',{id:'cancel-client-remove'})+
+    button('Удалить',{id:'confirm-client-remove',className:'danger'})+'</div>');
+  const cancel=dialog.querySelector('#cancel-client-remove');
+  const confirm=dialog.querySelector('#confirm-client-remove');
+  const error=dialog.querySelector('p.error');
+  cancel.onclick=onCancel;
+  cancel.focus();
+  confirm.onclick=()=>loading(confirm,'Удаление…',async()=>{
+    cancel.disabled=true;
+    try {
+      await api('/api/clients/remove','POST',{id:item.id});
+      desk.clients=desk.clients.filter(client=>client.id!==item.id);
+      if(draft.clientId===item.id) {
+        draft.clientId='';
+        delete fieldErrors.clientId;
+        invalidate();
+        if(page==='new') renderEditor();
+      }
+      if(confirm.isConnected && dialog.open) onDeleted();
+      else if(page==='clients') renderClients();
+      showNotice('Клиент удалён.');
+    } catch(problem) {displayError(error,msg(problem));}
+    finally {cancel.disabled=false;}
+  });
+}
+
+function clientPicker(query='') {
+  openDialog('Выбрать клиента',field('clientSearch','Название, внутренний номер или ИНН',query,{placeholder:'Поиск клиента…'})+
     '<div class="results" id="client-results"></div><div class="form-actions">'+button('Добавить клиента',{id:'picker-add'})+'</div>');
   const search=dialog.querySelector('#clientSearch');
   const results=dialog.querySelector('#client-results');
   function filter() {
     const query=search.value.trim().toLocaleLowerCase('ru');
     const available=desk.clients.filter(item=>[item.name,item.code,item.inn].join(' ').toLocaleLowerCase('ru').includes(query));
-    results.innerHTML=available.length?available.map(item=>'<button class="result" type="button" data-client="'+item.id+'"><strong>'+escape(item.name)+
-      '</strong><small>ИНН '+escape(item.inn)+(item.code?' · № '+escape(item.code):'')+(item.demo?' · Пример':'')+'</small></button>').join(''):
+    results.innerHTML=available.length?available.map(item=>'<div class="client-picker-row"><button class="result" type="button" data-client="'+item.id+'"><strong>'+escape(item.name)+
+      '</strong><small>ИНН '+escape(item.inn)+(item.code?' · № '+escape(item.code):'')+(item.demo?' · Пример':'')+'</small></button>'+clientRemoveButton(item)+'</div>').join(''):
       '<p class="muted empty">'+(query?'Клиент не найден.':'Список клиентов пуст.')+'</p>';
   }
   results.onclick=event=>{
+    const remove=event.target.closest('[data-remove-client]');
+    if(remove) {
+      const client=desk.clients.find(item=>item.id===remove.dataset.removeClient);
+      const back=()=>clientPicker(search.value);
+      if(client) confirmClientDeletion(client,back,back);
+      return;
+    }
     const item=event.target.closest('[data-client]');
     if(!item) return;
     selectClient(item.dataset.client);
@@ -502,7 +545,7 @@ function clientDialog(item,fromEditor=false) {
       className:key==='name'||key==='address'?'full':'',max:{name:120,inn:12,kpp:9,code:35,address:210}[key]})).join('')+
     '</div><p class="error" role="status" hidden></p><div class="form-actions">'+(fromEditor?button('К списку',{id:'back-to-picker'}):'')+
     button('Сохранить клиента',{type:'submit',className:'primary'})+'</div></form>');
-  dialog.querySelector('#back-to-picker')?.addEventListener('click',clientPicker);
+  dialog.querySelector('#back-to-picker')?.addEventListener('click',()=>clientPicker());
   const form=dialog.querySelector('form');
   clearFieldOnInput(form);
   form.onsubmit=event=>{
@@ -614,7 +657,7 @@ function renderClients() {
   view.innerHTML='<section class="subpage" aria-label="Список клиентов"><div class="list-toolbar">'+
     field('client-filter','Поиск клиента','',{placeholder:'Название, внутренний номер или ИНН…'})+button('Добавить клиента',{id:'new-client',className:'primary'})+
     '</div><div class="table-viewport" tabindex="0" role="region" aria-label="Таблица клиентов">'+
-    '<table class="list"><thead><tr><th>Название</th><th>ИНН</th><th>Внутренний номер</th><th>Действие</th></tr></thead><tbody id="client-rows"></tbody></table></div></section>';
+    '<table class="list clients-list"><thead><tr><th>Название</th><th>ИНН</th><th>Внутренний номер</th><th>Действие</th></tr></thead><tbody id="client-rows"></tbody></table></div></section>';
   const input=view.querySelector('input');
   const body=view.querySelector('tbody');
   function filter() {
@@ -622,11 +665,18 @@ function renderClients() {
     const clients=desk.clients.filter(item=>[item.name,item.code,item.inn].join(' ').toLocaleLowerCase('ru').includes(query));
     body.innerHTML=clients.length?clients.map(item=>'<tr><td>'+escape(item.name)+(item.demo?' <small class="muted">· Пример</small>':'')+
       '</td><td class="num">'+escape(item.inn)+'</td><td class="num">'+escape(item.code || '—')+
-      '</td><td><button type="button" class="btn" data-edit="'+item.id+'">Редактировать</button></td></tr>').join(''):
+      '</td><td><div class="client-row-actions"><button type="button" class="btn" data-edit="'+item.id+'">Редактировать</button>'+
+      clientRemoveButton(item)+'</div></td></tr>').join(''):
       '<tr><td colspan="4" class="empty">'+(query?'Клиент не найден.':'Клиентов пока нет.')+'</td></tr>';
   }
   input.oninput=filter;
   body.onclick=event=>{
+    const remove=event.target.closest('[data-remove-client]');
+    if(remove) {
+      const client=desk.clients.find(item=>item.id===remove.dataset.removeClient);
+      if(client) confirmClientDeletion(client,()=>{dialog.close();filter();input.focus();});
+      return;
+    }
     const control=event.target.closest('button[data-edit]');
     if(control) clientDialog(desk.clients.find(item=>item.id===control.dataset.edit));
   };
@@ -658,28 +708,9 @@ async function renderHistory() {
     displayError(view.querySelector('p.error'),msg(problem));
   }
 }
-function passwordDialog() {
-  openDialog('Сменить пароль','<form>'+field('current','Текущий пароль','',{prefix:'pw-',type:'password',max:128,required:true,autocomplete:'current-password'})+
-    field('password','Новый пароль','',{prefix:'pw-',type:'password',max:128,required:true,autocomplete:'new-password'})+
-    '<p class="muted">Введите от 12 символов. На других устройствах потребуется войти заново.</p><p class="error" role="status" hidden></p>'+
-    '<div class="form-actions">'+button('Сменить пароль',{type:'submit',className:'primary'})+'</div></form>');
-  const form=dialog.querySelector('form');
-  form.onsubmit=event=>{
-    event.preventDefault();
-    loading(event.submitter,'Сохранение…',async()=>{
-      try {
-        await api('/api/password','POST',formData(form));
-        dialog.close();
-        showNotice('Пароль изменён.');
-      } catch(problem) {displayError(form.querySelector('p.error'),msg(problem));}
-    });
-  };
-  dialog.querySelector('#pw-current').focus();
-}
-
 const resetToken=new URL(location.href).searchParams.get('reset');
 if(typeof __GITHUB_PAGES__!=='undefined' && __GITHUB_PAGES__) {
-  app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Фулфилмент">'+brand+
+  app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Фулфилмент"><div class="brand">'+brand+'</div>'+
     '<h1>Счета и акты</h1><p class="muted">Вход, выпуск документов и общая история станут доступны после подключения сервера.</p></section></main>';
 } else if(resetToken) {
   history.replaceState(null,'','/');

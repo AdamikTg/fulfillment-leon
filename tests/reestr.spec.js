@@ -12,6 +12,11 @@ async function login(page) {
   await expect(page.getByRole('heading',{name:'Новый документ'})).toBeVisible();
 }
 
+async function navigate(page,label) {
+  await page.getByRole('button',{name:'Открыть меню'}).click();
+  await page.getByRole('navigation',{name:'Разделы'}).getByRole('link',{name:label,exact:true}).click();
+  await expect(page.getByRole('heading',{name:label,exact:true})).toBeVisible();
+}
 async function chooseClient(page, search='0000000001') {
   await page.locator('#clientId').click();
   await page.getByLabel('Название, внутренний номер или ИНН').fill(search);
@@ -154,11 +159,11 @@ test('счёт, акт, вёрстка, история, одновременны
   expect(actText).toContain('Акт выполненных работ № 0075');
   expect(actText).toMatch(/_{8,}/);
 
-  await page.getByRole('link',{name:'Реквизиты ИП'}).click();
+  await navigate(page,'Реквизиты ИП');
   await page.getByLabel('Наименование ИП').fill('ИП Новый Исполнитель');
   await page.getByRole('button',{name:'Сохранить реквизиты'}).click();
   await expect(page.locator('#notice')).toContainText('Реквизиты сохранены.');
-  await page.getByRole('link',{name:'История'}).click();
+  await navigate(page,'История');
   await page.getByLabel('Поиск документа').fill('0075');
   const invoiceRow=page.locator('tbody tr').filter({has:page.getByText('Счёт',{exact:true})});
   const pdfUrl=await invoiceRow.getByRole('link',{name:'Скачать'}).getAttribute('href');
@@ -190,7 +195,7 @@ test('счёт, акт, вёрстка, история, одновременны
   expect(longText).toContain('1,10');
   expect(longText.trimEnd()).toMatch(/\d+\s*\/\s*\d+$/);
 
-  await page.getByRole('link',{name:'Новый документ'}).click();
+  await navigate(page,'Новый документ');
   await paste(page);
   await page.locator('#clientId').click();
   await page.getByRole('button',{name:'Добавить клиента'}).click();
@@ -225,7 +230,7 @@ test('импорт файлов добавляет позиции, а у дат�
     const editorLayout=await page.evaluate(()=>{
       const box=selector=>document.querySelector(selector).getBoundingClientRect();
       return {
-        rail:box('.rail').width, viewport:document.documentElement.clientWidth, scroll:document.documentElement.scrollWidth,
+        rail:box('.topbar').width, viewport:document.documentElement.clientWidth, scroll:document.documentElement.scrollWidth,
         scales:[innerWidth,visualViewport.scale], header:box('h1').top,
         heights:['#number','#date','.date-control','#waybillNumber','#waybillDate','#deadline','#clientId','#import-file'].map(id=>box(id).height),
         pairTops:[box('#number').top,box('.meta-fields .date-control').top,box('#waybillNumber').top,box('.invoice-fields .date-control').top],
@@ -239,10 +244,10 @@ test('импорт файлов добавляет позиции, а у дат�
     expect(editorLayout.pairTops[2]).toBe(editorLayout.pairTops[3]);
     expect(editorLayout.rightEdges[1]).toBeCloseTo(editorLayout.rightEdges[0]);
     expect(editorLayout.rightEdges[2]).toBeCloseTo(editorLayout.rightEdges[0]);
-    await page.getByRole('link',{name:'История'}).click();
+    await navigate(page,'История');
     await expect(page.getByRole('heading',{name:'История',exact:true})).toBeVisible();
     const historyLayout=await page.evaluate(()=>({
-      rail:document.querySelector('.rail').getBoundingClientRect().width, viewport:document.documentElement.clientWidth,
+      rail:document.querySelector('.topbar').getBoundingClientRect().width, viewport:document.documentElement.clientWidth,
       scroll:document.documentElement.scrollWidth, scales:[innerWidth,visualViewport.scale],
       header:document.querySelector('h1').getBoundingClientRect().top,
     }));
@@ -250,7 +255,7 @@ test('импорт файлов добавляет позиции, а у дат�
       rail:editorLayout.rail,viewport:editorLayout.viewport,scroll:editorLayout.scroll,
       scales:editorLayout.scales,header:editorLayout.header,
     });
-    await page.getByRole('link',{name:'Новый документ'}).click();
+    await navigate(page,'Новый документ');
     await expect(page.getByRole('heading',{name:'Новый документ',exact:true})).toBeVisible();
   }
   await page.setViewportSize({width:390,height:844});
@@ -344,4 +349,241 @@ test('ошибки в позиции блокируют счёт и акт до 
   await expect(page.locator('#name-0')).toHaveValue('Упаковка');
   await expect(page.locator('#price-0-error')).toHaveText('Введите цену');
   await expect(page.locator('#issue')).toBeDisabled();
+});
+
+test('вставка понимает три разделителя, десятичные запятые и 356 строк',async ({page})=>{
+  await login(page);
+  for(const [text,expectedName,expectedTotal] of [
+    ['\nНаименование\tКоличество\tЕд. изм.\tЦена\n  Упаковка  \t 2 \t шт. \t 45,50\n\n', 'Упаковка', '91,00 ₽'],
+    ['Перевозка\t3\tшт.\t10,50', 'Перевозка', '31,50 ₽'],
+    ['Наименование;Количество;Ед. изм.;Цена\r\n"Упаковка; большая";2;шт.;45,50', 'Упаковка; большая', '91,00 ₽'],
+    ['\n  Хранение;   2 ; шт. ; 10,50 \n\n', 'Хранение', '21,00 ₽'],
+    ['Наименование,Количество,Ед. изм.,"Цена, ₽"\n"Пакет, большой",2,шт.,"45,50"', 'Пакет, большой', '91,00 ₽'],
+    ['Фасовка,2,50,шт.,45,50', 'Фасовка', '113,75 ₽'],
+  ]) {
+    await paste(page,text);
+    await expect(page.locator('#name-0')).toHaveValue(new RegExp('^ *'+expectedName+' *$'));
+    await expect(page.locator('#row-count')).toHaveText('Позиций к расчёту: 1');
+    await expect(page.locator('#total')).toHaveText(expectedTotal);
+    await page.reload();
+    await expect(page.getByRole('heading',{name:'Новый документ'})).toBeVisible();
+  }
+  const fixture=process.env.REESTR_PASTE_FIXTURE;
+  const rows=fixture
+    ? await readFile(fixture,'utf8')
+    : 'Наименование;Количество;Ед. изм.;Цена\n'+Array.from({length:356},(_,index)=>'Кириллическая позиция '+(index+1)+';2;шт.;45,50').join('\n');
+  await paste(page,rows);
+  await expect(page.locator('#positions tr')).toHaveCount(356);
+  await expect(page.locator('#row-count')).toHaveText('Позиций к расчёту: 356');
+  await expect(page.locator('#total')).toHaveText(fixture?'290 607,00 ₽':'32 396,00 ₽');
+  await chooseClient(page);
+  await preview(page);
+});
+
+test('общий каталог Excel и боковое меню',async ({page},testInfo)=>{
+  const {utils,write}=await import('xlsx');
+  function excel(rows) {
+    const workbook=utils.book_new();
+    utils.book_append_sheet(workbook,utils.aoa_to_sheet(rows),'Обезличенный каталог');
+    return {name:'catalog.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:write(workbook,{bookType:'xlsx',type:'buffer'})};
+  }
+  await login(page);
+  for(const width of [1440,390]) {
+    await page.setViewportSize({width,height:844});
+    const toggle=page.getByRole('button',{name:'Открыть меню'});
+    await expect(toggle).toBeVisible();
+    await expect(page.locator('.topbar nav')).toHaveCount(0);
+    await toggle.click();
+    const menu=page.getByRole('dialog',{name:'Разделы'});
+    await expect(menu).toBeVisible();
+    await expect.poll(async()=>Math.round((await menu.boundingBox()).x)).toBe(0);
+    await expect(menu.getByRole('link',{name:'Новый документ'})).toHaveAttribute('aria-current','page');
+    const bars=page.locator('#open-menu svg rect');
+    await expect(bars).toHaveCount(3);
+    expect(await bars.evaluateAll(lines=>lines.map(line=>['x','width','height','rx'].map(attr=>line.getAttribute(attr))))).toEqual(
+      Array.from({length:3},()=>['2','16','1.5','.75']),
+    );
+    await expect(menu.getByRole('button',{name:'Сменить пароль'})).toHaveCount(0);
+    await expect(menu.getByRole('button',{name:'Выйти'}).locator('svg')).toHaveCSS('color','rgb(169, 37, 34)');
+    await menu.getByRole('button',{name:'Закрыть меню'}).click();
+    await expect(menu).toBeHidden();
+    await toggle.click();
+    await page.screenshot({path:testInfo.outputPath('drawer-'+width+'.png')});
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await toggle.click();
+    await page.mouse.click(width-10,100);
+    await expect(menu).toBeHidden();
+    for(const label of ['История','Клиенты','Реквизиты ИП','Каталог товаров','Новый документ']) {
+      await navigate(page,label);
+      await expect(menu).toBeHidden();
+    }
+    await navigate(page,'Каталог товаров');
+    await page.getByRole('link',{name:'Фулфилмент',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Новый документ',exact:true})).toBeVisible();
+    await expect(page).toHaveURL(/#new$/);
+  }
+
+  await navigate(page,'Каталог товаров');
+  await page.getByRole('button',{name:'Загрузить Excel / Google Таблицы',exact:true}).click();
+  const file=page.getByLabel('Файл Excel');
+  const save=page.getByRole('button',{name:'Сохранить каталог'});
+  const header=['Описание позиции','Артикул','Ед. изм.','Закупочная цена','Остаток'];
+  await file.setInputFiles(excel([header,['','ERR','шт.',43,90]]));
+  await page.locator('#catalog-col-0').selectOption('name');
+  await expect(page.locator('#catalog-import-issues')).toContainText('Строка 2: укажите название товара');
+  await expect(save).toBeDisabled();
+  const rows=Array.from({length:356},(_,i)=>{
+    const code=String(i+1).padStart(3,'0');
+    return ['Товар '+code,'SKU-'+code,'шт.',77,999];
+  });
+  const fixture=excel([header,...rows]);
+  await file.setInputFiles(fixture);
+  await page.locator('#catalog-col-0').selectOption('name');
+  await expect(page.locator('#catalog-import-status')).toHaveText('Готово к загрузке: 356. Строк с ошибками: 0.');
+  await page.screenshot({path:testInfo.outputPath('catalog-preview-390.png')});
+  await save.click();
+  await expect(page.locator('#view tbody tr')).toHaveCount(356);
+  const saved=await (await page.request.get('/api/catalog')).json();
+  expect(saved.products[0].extra).toEqual([['Закупочная цена','77'],['Остаток','999']]);
+  for(const options of [{version:saved.version,confirmReplace:false},{version:crypto.randomUUID(),confirmReplace:true}]) {
+    const rejected=await page.request.put('/api/catalog',{data:{...options,products:saved.products.slice(0,1)}});
+    expect(rejected.status()).toBe(409);
+  }
+  await page.getByRole('button',{name:'Загрузить Excel / Google Таблицы',exact:true}).click();
+  await file.setInputFiles(fixture);
+  await page.locator('#catalog-col-0').selectOption('name');
+  await expect(save).toBeDisabled();
+  await page.getByLabel(/Подтверждаю замену/).check();
+  await expect(save).toBeEnabled();
+  await page.getByRole('button',{name:'Закрыть окно'}).click();
+  expect((await (await page.request.get('/api/catalog')).json()).version).toBe(saved.version);
+
+  await navigate(page,'Новый документ');
+  await chooseClient(page);
+  await paste(page,'Упаковка\t2\tшт.\t15');
+  const picker=page.getByRole('button',{name:'Выбрать из каталога'});
+  await picker.click();
+  const search=page.getByLabel('Поиск товара');
+  for(const [query,code] of [['Товар 001','001'],['SKU-056','056'],['Товар 356','356']]) {
+    await search.fill(query);
+    await page.getByRole('checkbox',{name:new RegExp('Товар '+code)}).check();
+  }
+  await search.fill('SKU-001');
+  await expect(page.getByRole('checkbox',{name:/Товар 001/})).toBeChecked();
+  await page.getByRole('button',{name:'Добавить выбранные (3)'}).click();
+  await expect(page.locator('#name-0')).toHaveValue('Упаковка');
+  await expect(page.locator('#name-1')).toHaveValue('Товар 001');
+  await expect(page.locator('#name-2')).toHaveValue('Товар 056');
+  await expect(page.locator('#name-3')).toHaveValue('Товар 356');
+  for(let index=1;index<=3;index++) {
+    await expect(page.locator('#qty-'+index)).toHaveValue('');
+    await expect(page.locator('#price-'+index)).toHaveValue('');
+    await page.locator('#qty-'+index).fill(String(index));
+    await page.locator('#price-'+index).fill(String(index*10));
+  }
+  await expect(page.locator('#total')).toHaveText('170,00 ₽');
+  await picker.click();
+  await search.fill('SKU-101');
+  await page.getByRole('checkbox',{name:/Товар 101/}).check();
+  await page.getByRole('button',{name:'Добавить выбранные (1)'}).click();
+  await page.locator('#qty-4').fill('1');
+  await page.locator('#price-4').fill('12,50');
+  await expect(page.locator('#positions tr')).toHaveCount(5);
+  await expect(page.locator('#total')).toHaveText('182,50 ₽');
+  await preview(page);
+  await page.request.post('/api/clients',{data:{name:'Другой тестовый клиент',inn:'0000000015',kpp:'',code:'',address:''}});
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Новый документ'})).toBeVisible();
+  await chooseClient(page,'Другой тестовый клиент');
+  await picker.click();
+  await search.fill('SKU-356');
+  await expect(page.getByRole('checkbox',{name:/Товар 356/})).toBeVisible();
+  const shared=await (await page.request.get('/api/catalog')).json();
+  expect(shared.products).toHaveLength(356);
+});
+
+test('выход из бокового меню завершает сеанс',async ({page})=>{
+  await login(page);
+  await page.getByRole('button',{name:'Открыть меню'}).click();
+  await page.getByRole('button',{name:'Выйти',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Войти',exact:true})).toBeVisible();
+  expect((await page.request.get('/api/workspace')).status()).toBe(401);
+});
+
+test('удаление клиента из раздела и из черновика сохраняет выпущенный PDF',async ({page},testInfo)=>{
+  await login(page);
+  async function createClient(name,inn) {
+    const response=await page.request.post('/api/clients',{data:{name,inn}});
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  }
+  const first=await createClient('Тестовый клиент для истории','0000000021');
+  const second=await createClient('Тестовый клиент для черновика','0000000022');
+  await page.reload();
+  await navigate(page,'Клиенты');
+  const actionRow=page.getByRole('row').filter({hasText:first.name});
+  for(const width of [1440,390]) {
+    await page.setViewportSize({width,height:844});
+    const edge=await actionRow.locator('.client-row-actions').evaluate(actions=>{
+      const viewport=actions.closest('.table-viewport').getBoundingClientRect();
+      const edit=actions.firstElementChild.getBoundingClientRect();
+      const remove=actions.lastElementChild.getBoundingClientRect();
+      return {right:viewport.right-remove.right,gap:remove.left-edit.right};
+    });
+    expect(edge.right).toBeGreaterThanOrEqual(0);
+    expect(edge.right).toBeLessThanOrEqual(8);
+    expect(edge.gap).toBe(4);
+  }
+  await page.getByRole('button',{name:'Удалить клиента '+first.name,exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Удалить клиента?'})).toContainText(first.name);
+  await page.getByRole('button',{name:'Отмена',exact:true}).click();
+  await expect(page.getByText(first.name,{exact:true})).toBeVisible();
+
+  await navigate(page,'Новый документ');
+  await chooseClient(page,first.inn);
+  await paste(page,'Упаковка\t2\tшт.\t45,50');
+  const send=page.waitForRequest(request=>request.url().endsWith('/api/issue'));
+  const published=await issue(page,testInfo.outputPath('client-before-delete.pdf'));
+  const issuedDraft=(await send).postDataJSON();
+  await navigate(page,'Клиенты');
+  await page.getByRole('button',{name:'Удалить клиента '+first.name,exact:true}).click();
+  await page.getByRole('button',{name:'Удалить',exact:true}).click();
+  await expect(page.getByText(first.name,{exact:true})).toHaveCount(0);
+
+  await navigate(page,'История');
+  const previous=page.getByRole('row').filter({hasText:first.name});
+  const path=await previous.getByRole('link',{name:'Скачать'}).getAttribute('href');
+  expect((await (await page.request.get(path)).body()).equals(published)).toBeTruthy();
+  const retry=await page.request.post('/api/issue',{data:issuedDraft});
+  expect(retry.status()).toBe(200);
+  expect((await retry.body()).equals(published)).toBeTruthy();
+  const rejected=await page.request.post('/api/issue',{data:{...issuedDraft,requestKey:crypto.randomUUID()}});
+  expect(rejected.status()).toBe(422);
+
+  await navigate(page,'Новый документ');
+  await page.setViewportSize({width:390,height:844});
+  await chooseClient(page,second.inn);
+  await paste(page,'Доставка\t2\tшт.\t50');
+  await page.locator('#clientId').click();
+  const search=page.getByLabel('Название, внутренний номер или ИНН');
+  await search.fill(first.inn);
+  await expect(page.getByText('Клиент не найден.')).toBeVisible();
+  await search.fill(second.inn);
+  await page.getByRole('button',{name:'Удалить клиента '+second.name,exact:true}).click();
+  await page.getByRole('button',{name:'Удалить',exact:true}).click();
+  await expect(page.getByText('Клиент не найден.')).toBeVisible();
+  await page.getByRole('button',{name:'Закрыть окно'}).click();
+  await expect(page.locator('#client-value')).toHaveText('Выбрать клиента');
+  await expect(page.locator('#name-0')).toHaveValue('Доставка');
+  await expect(page.locator('#total')).toHaveText('100,00 ₽');
+  await navigate(page,'Клиенты');
+  await expect(page.getByText(second.name,{exact:true})).toHaveCount(0);
+  const staleEdit=await page.request.post('/api/clients',{data:{id:second.id,name:second.name,inn:second.inn}});
+  expect(staleEdit.status()).toBe(404);
+
+  await page.reload();
+  await navigate(page,'Клиенты');
+  await expect(page.getByText(first.name,{exact:true})).toHaveCount(0);
+  await expect(page.getByText(second.name,{exact:true})).toHaveCount(0);
 });

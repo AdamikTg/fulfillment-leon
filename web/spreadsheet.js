@@ -17,6 +17,11 @@ function decodeText(data) {
 }
 
 export async function readPositionsFile(file) {
+  const workbook=await readWorkbook(file);
+  return {names:workbook.names,rows:name=>parseGrid(workbook.grid(name))};
+}
+
+export async function readWorkbook(file) {
   const ext=file.name.split('.').at(-1).toLowerCase();
   if(!formats.has(ext)) throw Error('Выберите файл XLSX, XLS, ODS, CSV или TSV.');
   if(!file.size) throw Error('Файл пуст.');
@@ -28,7 +33,7 @@ export async function readPositionsFile(file) {
     book=read(isText?decodeText(bytes):bytes,{
       type:isText?'string':'array',
       raw:true,
-      cellText:false,
+      cellText:true,
       cellFormula:false,
       dense:true,
       sheetRows:rowLimit+1,
@@ -41,14 +46,15 @@ export async function readPositionsFile(file) {
   if(!names.length) throw Error('В файле нет листов.');
   return {
     names,
-    rows(name) {
+    grid(name,{formatted=false,offset=false}={}) {
       const sheet=book.Sheets[name];
       if(!sheet?.['!ref']) throw Error('На листе нет позиций.');
       const range=utils.decode_range(sheet['!fullref'] || sheet['!ref']);
       if(range.e.r>=rowLimit || range.e.c-range.s.c+1>columnLimit) {
         throw Error('Лист слишком большой. Сохраните столбцы с позициями на отдельном листе.');
       }
-      return parseGrid(utils.sheet_to_json(sheet,{header:1,defval:'',blankrows:true,raw:true}));
+      const data=utils.sheet_to_json(sheet,{header:1,defval:'',blankrows:true,raw:!formatted});
+      return offset ? {data,start:range.s.r+1} : data;
     },
   };
 }
