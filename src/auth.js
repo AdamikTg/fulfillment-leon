@@ -62,8 +62,8 @@ async function ipKey(request,scope) {
 async function countAttempt(db,key,seconds) {
   return db.prepare(`INSERT INTO attempts VALUES (?, 1, ?)
     ON CONFLICT(key) DO UPDATE SET
-    count = CASE WHEN expires <= ? THEN 1 ELSE count + 1 END,
-    expires = CASE WHEN expires <= ? THEN excluded.expires ELSE expires END
+    count = CASE WHEN attempts.expires <= ? THEN 1 ELSE attempts.count + 1 END,
+    expires = CASE WHEN attempts.expires <= ? THEN excluded.expires ELSE attempts.expires END
     RETURNING count`).bind(key,now()+seconds,now(),now()).first('count');
 }
 async function limit(db,key) {
@@ -77,7 +77,7 @@ async function replacePassword(db,current,hash) {
     const result=await db.prepare("UPDATE settings SET value = ? WHERE key = 'password' AND value = ?").bind(hash,current).run();
     return result.meta.changes===1;
   }
-  const result=await db.prepare("INSERT OR IGNORE INTO settings VALUES ('password', ?)").bind(hash).run();
+  const result=await db.prepare("INSERT INTO settings VALUES ('password', ?) ON CONFLICT(key) DO NOTHING").bind(hash).run();
   return result.meta.changes===1;
 }
 const waitMessage='Слишком много попыток. Попробуйте через 15 минут.';
@@ -157,10 +157,10 @@ export async function handleAuth(path,request,env,body) {
       DB.prepare(`INSERT INTO settings (key, value)
         SELECT 'password', ? WHERE EXISTS
           (SELECT 1 FROM resets WHERE token = ? AND expires > ? AND auth_version = ?)
-        AND ((? IS NULL AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'password'))
+        AND ((CAST(? AS TEXT) IS NULL AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'password'))
           OR (SELECT value FROM settings WHERE key = 'password') = ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
-        .bind(hash,tokenHash,now(),state.version,state.current,state.current),
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ?`)
+        .bind(hash,tokenHash,now(),state.version,state.current,state.current,state.current),
       DB.prepare('DELETE FROM resets WHERE token = ?').bind(tokenHash),
     ]);
     if(result[0].meta.changes!==1) return fail('Ссылка устарела. Запросите новую.');

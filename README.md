@@ -1,16 +1,16 @@
 # Фулфилмент для Vercel
 
-Сайт для выпуска счетов и актов с общей историей. В этой версии сервер запускается на Express, клиенты, настройки и готовые PDF записываются в базу Turso. Архив содержит исходники и миграцию пустой базы. Документы и реквизиты из работающего сайта в него не входят.
+Сайт для выпуска счетов и актов с общей историей. Сервер работает на Express. Клиенты, настройки и готовые PDF хранятся в PostgreSQL.
 
 ## 1. Создай базу и начальный пароль
 
-Создай базу **libSQL** в Turso и получи URL базы и токен. Установи Node.js 24 и запусти в распакованной папке:
+Создай базу PostgreSQL, например на бесплатном тарифе Neon. Установи Node.js 24 и запусти в папке проекта:
 
 ```bash
 npm ci
 ```
 
-Создай локальный файл `.env.local` по примеру `.env.example`. Заполни `TURSO_DATABASE_URL` и `TURSO_AUTH_TOKEN`. Примени схему один раз:
+Создай локальный файл `.env.local` по примеру `.env.example`. Заполни `DATABASE_URL` строкой подключения PostgreSQL. Чтобы применить схему вручную, запусти:
 
 ```bash
 node --env-file=.env.local scripts/migrate.mjs
@@ -28,10 +28,10 @@ unset fulfillment_password
 
 ## 2. Задеплой на Vercel
 
-1. Загрузи содержимое распакованной папки в **приватный** репозиторий GitHub.
-2. Импортируй репозиторий в Vercel. Если потребуется выбрать шаблон, укажи **Express**. Команда сборки уже указана в `vercel.json`.
-3. До деплоя добавь в **Settings → Environment Variables** три значения: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` и `INITIAL_PASSWORD_HASH`.
-4. После первого входа заполни реквизиты ИП и добавь клиентов. Для пробной базы можно задать `DEMO_DATA=1`, чтобы создать вымышленные реквизиты.
+1. Импортируй репозиторий в Vercel с шаблоном **Express**. Команда сборки указана в `vercel.json`.
+2. Подключи PostgreSQL через Vercel Marketplace или задай `DATABASE_URL` в **Settings → Environment Variables**. Сервер также принимает автоматически добавленную переменную `POSTGRES_URL`.
+3. До деплоя задай `INITIAL_PASSWORD_HASH` для окружения Production. Сервер применит схему при первом обращении к API.
+4. После первого входа смени временный пароль, заполни реквизиты ИП и добавь клиентов. Для отдельной пробной базы можно задать `DEMO_DATA=1`, чтобы создать вымышленные реквизиты.
 
 Для восстановления пароля по почте дополнительно нужны `RESET_EMAIL`, `MAIL_KEY`, `MAIL_FROM` и `SITE_ORIGIN`, где `SITE_ORIGIN` — HTTPS-адрес этого экземпляра сайта. Отправка реализована через Resend, а обычный вход работает без этих переменных.
 
@@ -45,4 +45,4 @@ node --env-file=.env.local scripts/start-vercel.mjs
 Сайт откроется по адресу [http://127.0.0.1:4173](http://127.0.0.1:4173). Для самостоятельного запуска со встроенной локальной SQLite есть `npm run dev` после сборки и установки `INITIAL_PASSWORD_HASH` в окружении.
 
 - [Express на Vercel](https://vercel.com/docs/frameworks/backend/express)
-- [Быстрый старт Turso](https://docs.turso.tech/sdk/ts/quickstart)
+- [Neon в Vercel Marketplace](https://vercel.com/integrations/neon)

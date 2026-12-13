@@ -35,11 +35,11 @@ function validateParty(record,limits,org=false) {
 async function initialize(env) {
   if(env.DEMO_DATA!=='1') return;
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO clients SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'demo_seeded') ON CONFLICT(id) DO NOTHING")
+    env.DB.prepare("INSERT INTO clients (id,name,inn,data) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'demo_seeded') ON CONFLICT(id) DO NOTHING")
       .bind('00000000-0000-4000-8000-000000000001',exampleClient.name,exampleClient.inn,JSON.stringify(exampleClient)),
     env.DB.prepare("INSERT INTO settings SELECT 'org', ? WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'demo_seeded') ON CONFLICT(key) DO NOTHING")
       .bind(JSON.stringify(exampleOrg)),
-    env.DB.prepare("INSERT OR IGNORE INTO settings VALUES ('demo_seeded', '1')"),
+    env.DB.prepare("INSERT INTO settings VALUES ('demo_seeded', '1') ON CONFLICT(key) DO NOTHING"),
   ]);
 }
 async function nextNumber(db,type) {
@@ -104,9 +104,9 @@ async function issue(path,body,db) {
   if(bytes.length>1750000) return fail('PDF слишком большой. Разделите позиции на два документа.',422);
   const id=crypto.randomUUID();
   const numberKey=BigInt(data.number).toString();
-  const result=await db.prepare(`INSERT OR IGNORE INTO documents
+  const result=await db.prepare(`INSERT INTO documents
     (id, type, number, number_key, date, client, total, pdf, request_key)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id,data.type,data.number,numberKey,data.date,data.client.name,
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).bind(id,data.type,data.number,numberKey,data.date,data.client.name,
       String(data.total),bytes.buffer,body.requestKey).run();
   if(result.meta.changes!==1) {
     const prior=await db.prepare('SELECT * FROM documents WHERE request_key = ?').bind(body.requestKey).first();
@@ -166,7 +166,7 @@ async function api(request, env, url) {
     if(Object.keys(errors).length) return fail('Проверьте поля.',422,{fields:errors});
     const id=clean(body.id) || crypto.randomUUID();
     if(!uuid.test(id)) return fail('Неверный идентификатор клиента.');
-    await DB.prepare('INSERT INTO clients VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, inn = excluded.inn, data = excluded.data')
+    await DB.prepare('INSERT INTO clients (id,name,inn,data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, inn = excluded.inn, data = excluded.data')
       .bind(id,record.name,record.inn,JSON.stringify(record)).run();
     return json({...record,id});
   }

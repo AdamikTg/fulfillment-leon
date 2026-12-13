@@ -1,10 +1,10 @@
 import express from 'express';
 import worker from './dist/server/index.js';
-import { databaseBinding, openDatabase } from './src/database.js';
+import { databaseBinding, migrateDatabase, openDatabase } from './src/database.js';
 
 const app=express();
 app.disable('x-powered-by');
-let database;
+let databaseReady;
 
 app.use(async (incoming,outgoing)=>{
   const protocol=process.env.VERCEL ? 'https' : 'http';
@@ -26,9 +26,20 @@ app.use(async (incoming,outgoing)=>{
     ...(!['GET','HEAD'].includes(incoming.method)?{body:incoming,duplex:'half'}:{}),
   });
 
+  let database;
   if(url.pathname.startsWith('/api/')) {
-    if(!database && process.env.TURSO_DATABASE_URL) database=databaseBinding(openDatabase());
-    if(!database) return outgoing.status(503).json({error:'База данных ещё не подключена.'});
+    if(!process.env.DATABASE_URL && !process.env.POSTGRES_URL) {
+      return outgoing.status(503).json({error:'База данных ещё не подключена.'});
+    }
+    if(!databaseReady) {
+      const pool=openDatabase();
+      databaseReady=migrateDatabase(pool).then(()=>databaseBinding(pool)).catch(async error=>{
+        await pool.end();
+        databaseReady=undefined;
+        throw error;
+      });
+    }
+    database=await databaseReady;
   }
   const response=await worker.fetch(request,{...process.env,DB:database});
   outgoing.writeHead(response.status,Object.fromEntries(response.headers));

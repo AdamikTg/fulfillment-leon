@@ -1,0 +1,46 @@
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  inn TEXT NOT NULL,
+  data TEXT NOT NULL,
+  rowid BIGINT GENERATED ALWAYS AS IDENTITY
+);
+
+CREATE TABLE IF NOT EXISTS documents (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  number TEXT NOT NULL,
+  number_key TEXT NOT NULL,
+  date TEXT NOT NULL,
+  client TEXT NOT NULL,
+  total TEXT NOT NULL,
+  pdf BYTEA NOT NULL,
+  request_key TEXT NOT NULL,
+  created TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  rowid BIGINT GENERATED ALWAYS AS IDENTITY,
+  UNIQUE(type, number_key),
+  UNIQUE(request_key)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  auth_version TEXT NOT NULL,
+  expires BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS attempts (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  expires BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS resets (
+  token TEXT PRIMARY KEY,
+  expires BIGINT NOT NULL,
+  auth_version TEXT NOT NULL
+);
