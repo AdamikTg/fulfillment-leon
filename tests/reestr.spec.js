@@ -433,17 +433,17 @@ test('общий каталог Excel и боковое меню',async ({page},
   await page.locator('#catalog-col-0').selectOption('name');
   await expect(page.locator('#catalog-import-issues')).toContainText('Строка 2: укажите название товара');
   await expect(save).toBeDisabled();
-  const rows=Array.from({length:356},(_,i)=>{
+  const rows=Array.from({length:1004},(_,i)=>{
     const code=String(i+1).padStart(3,'0');
     return ['Товар '+code,'SKU-'+code,'шт.',77,999];
   });
-  const fixture=excel([header,...rows]);
+  const fixture=excel([...Array.from({length:24},()=>[]),header,...rows]);
   await file.setInputFiles(fixture);
   await page.locator('#catalog-col-0').selectOption('name');
-  await expect(page.locator('#catalog-import-status')).toHaveText('Готово к загрузке: 356. Строк с ошибками: 0.');
+  await expect(page.locator('#catalog-import-status')).toHaveText('Готово к загрузке: 1004. Строк с ошибками: 0.');
   await page.screenshot({path:testInfo.outputPath('catalog-preview-390.png')});
   await save.click();
-  await expect(page.locator('#view tbody tr')).toHaveCount(356);
+  await expect(page.locator('#view tbody tr')).toHaveCount(1004);
   const saved=await (await page.request.get('/api/catalog')).json();
   expect(saved.products[0].extra).toEqual([['Закупочная цена','77'],['Остаток','999']]);
   for(const options of [{version:saved.version,confirmReplace:false},{version:crypto.randomUUID(),confirmReplace:true}]) {
@@ -465,7 +465,7 @@ test('общий каталог Excel и боковое меню',async ({page},
   const picker=page.getByRole('button',{name:'Выбрать из каталога'});
   await picker.click();
   const search=page.getByLabel('Поиск товара');
-  for(const [query,code] of [['Товар 001','001'],['SKU-056','056'],['Товар 356','356']]) {
+  for(const [query,code] of [['Товар 001','001'],['SKU-056','056'],['Товар 1004','1004']]) {
     await search.fill(query);
     await page.getByRole('checkbox',{name:new RegExp('Товар '+code)}).check();
   }
@@ -475,7 +475,7 @@ test('общий каталог Excel и боковое меню',async ({page},
   await expect(page.locator('#name-0')).toHaveValue('Упаковка');
   await expect(page.locator('#name-1')).toHaveValue('Товар 001');
   await expect(page.locator('#name-2')).toHaveValue('Товар 056');
-  await expect(page.locator('#name-3')).toHaveValue('Товар 356');
+  await expect(page.locator('#name-3')).toHaveValue('Товар 1004');
   for(let index=1;index<=3;index++) {
     await expect(page.locator('#qty-'+index)).toHaveValue('');
     await expect(page.locator('#price-'+index)).toHaveValue('');
@@ -500,7 +500,7 @@ test('общий каталог Excel и боковое меню',async ({page},
   await search.fill('SKU-356');
   await expect(page.getByRole('checkbox',{name:/Товар 356/})).toBeVisible();
   const shared=await (await page.request.get('/api/catalog')).json();
-  expect(shared.products).toHaveLength(356);
+  expect(shared.products).toHaveLength(1004);
 });
 
 test('выход из бокового меню завершает сеанс',async ({page})=>{

@@ -38,10 +38,10 @@ if(pages) {
 }
 await mkdir(output,{recursive:true});
 const bytes=Object.entries(assets).map(([path,[type,data]])=>JSON.stringify(path)+':{type:'+JSON.stringify(type)+
-  ',data:Uint8Array.from(atob('+JSON.stringify(Buffer.from(data).toString('base64'))+'), c=>c.charCodeAt(0))}');
+  ',get data(){return Buffer.from('+JSON.stringify(Buffer.from(data).toString('base64'))+', "base64")}}');
 const generated='export const assets={__proto__:null,'+bytes.join(',\n')+'};';
 await build({
-  entryPoints:['src/worker.js'],outfile:output+'/index.js',bundle:true,format:'esm',target:'es2022',minify:true,
+  entryPoints:{index:'src/worker.js'},outdir:output,bundle:true,splitting:true,format:'esm',target:'es2022',minify:true,
   loader:{'.ttf':'binary'},
   plugins:[{name:'generated-assets',setup(build){
     build.onResolve({filter:/^\.\/assets\.js$/},()=>({path:'assets',namespace:'assets'}));

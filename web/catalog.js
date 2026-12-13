@@ -1,4 +1,4 @@
-import { CATALOG_LIMIT, productErrors } from '../src/catalog.js';
+import { CATALOG_BYTE_LIMIT, CATALOG_LIMIT, productErrors } from '../src/catalog.js';
 import { clean } from '../src/shared.js';
 
 const importLabel='Загрузить Excel / Google Таблицы';
@@ -42,7 +42,9 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
   }
 
   function openImport(current,host) {
-    openDialog(importLabel,'<form id="catalog-import"><div class="field"><label for="catalog-file">Файл Excel</label>'+
+    openDialog(importLabel,'<form id="catalog-import"><p class="muted">До '+CATALOG_LIMIT+
+      ' товаров. Укажите столбец с названием. Артикул и единица измерения необязательны. Ненужные столбцы можно пропустить.</p>'+
+      '<div class="field"><label for="catalog-file">Файл Excel</label>'+
       '<input class="input file-input" id="catalog-file" type="file" accept=".xlsx,.xls"></div>'+
       '<div class="field" id="catalog-sheet-field" hidden><label for="catalog-sheet">Лист</label><select class="input" id="catalog-sheet"></select></div>'+
       '<label class="catalog-check" id="catalog-header-field" hidden><input type="checkbox" id="catalog-headers" checked>Первая строка — заголовки</label>'+
@@ -105,8 +107,10 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
         issues.innerHTML='<ul class="error">'+invalid.map(line=>'<li>'+escape(line)+'</li>').join('')+'</ul>';
         issues.hidden=false;
       }
+      const exceedsSize=new TextEncoder().encode(JSON.stringify({version:current.version,products})).length>CATALOG_BYTE_LIMIT;
       if(products.length>CATALOG_LIMIT) displayError(error,'Максимум '+CATALOG_LIMIT+' товаров.');
-      valid=invalid.length===0 && products.length>0 && products.length<=CATALOG_LIMIT;
+      else if(exceedsSize) displayError(error,'В каталоге слишком много дополнительных данных. Пропустите лишние столбцы.');
+      valid=invalid.length===0 && products.length>0 && products.length<=CATALOG_LIMIT && !exceedsSize;
       sync();
     }
     function mapSheet() {
@@ -154,7 +158,7 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
       if(!selected) return;
       try {
         const {readWorkbook}=await import('./spreadsheet.js');
-        const result=await readWorkbook(selected);
+        const result=await readWorkbook(selected,{catalog:true});
         if(!dialog.open || !file.isConnected || file.files[0]!==selected) return;
         workbook=result;
         sheet.replaceChildren(...result.names.map(name=>new Option(name,name)));

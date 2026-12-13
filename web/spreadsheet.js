@@ -6,6 +6,7 @@ set_cptable(codepages);
 
 const formats = new Set(['xlsx','xls','ods','csv','tsv']);
 const rowLimit = 1000;
+const catalogRowLimit = 8192;
 const columnLimit = 128;
 
 function decodeText(data) {
@@ -21,7 +22,7 @@ export async function readPositionsFile(file) {
   return {names:workbook.names,rows:name=>parseGrid(workbook.grid(name))};
 }
 
-export async function readWorkbook(file) {
+export async function readWorkbook(file,{catalog=false}={}) {
   const ext=file.name.split('.').at(-1).toLowerCase();
   if(!formats.has(ext)) throw Error('Выберите файл XLSX, XLS, ODS, CSV или TSV.');
   if(!file.size) throw Error('Файл пуст.');
@@ -36,7 +37,7 @@ export async function readWorkbook(file) {
       cellText:true,
       cellFormula:false,
       dense:true,
-      sheetRows:rowLimit+1,
+      ...(catalog?{nodim:true}:{sheetRows:rowLimit+1}),
       ...(ext==='tsv'?{FS:'\t'}:{}),
     });
   } catch {
@@ -50,8 +51,11 @@ export async function readWorkbook(file) {
       const sheet=book.Sheets[name];
       if(!sheet?.['!ref']) throw Error('На листе нет позиций.');
       const range=utils.decode_range(sheet['!fullref'] || sheet['!ref']);
-      if(range.e.r>=rowLimit || range.e.c-range.s.c+1>columnLimit) {
-        throw Error('Лист слишком большой. Сохраните столбцы с позициями на отдельном листе.');
+      const tooManyRows=catalog ? range.e.r-range.s.r+1>catalogRowLimit : range.e.r>=rowLimit;
+      if(tooManyRows || range.e.c-range.s.c+1>columnLimit) {
+        throw Error(catalog
+          ? 'На листе слишком много строк или столбцов. Перенесите таблицу с товарами на отдельный лист.'
+          : 'Лист слишком большой. Сохраните столбцы с позициями на отдельном листе.');
       }
       const data=utils.sheet_to_json(sheet,{header:1,defval:'',blankrows:true,raw:!formatted});
       return offset ? {data,start:range.s.r+1} : data;

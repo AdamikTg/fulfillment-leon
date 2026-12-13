@@ -1,7 +1,6 @@
-import { CATALOG_LIMIT, sanitizeProduct } from './catalog.js';
+import { CATALOG_BYTE_LIMIT, CATALOG_LIMIT, sanitizeProduct } from './catalog.js';
 import { authenticate, digest, fail, handleAuth, json, setting } from './auth.js';
 import { clean, inspectRows, MAX_ROWS, TYPES, dateText } from './shared.js';
-import { makePDF } from './pdf.js';
 import { assets } from './assets.js';
 
 const uuid = /^[a-f0-9-]{36}$/;
@@ -95,6 +94,7 @@ async function issue(path,body,db) {
   const {data,error}=await documentInput(body,db,Boolean(earlier));
   if(error) return error;
   if(earlier) return pdfResponse(rowBytes(earlier.pdf),filename(earlier),await digest(rowBytes(earlier.pdf)),true);
+  const {makePDF}=await import('./pdf.js');
   const bytes=await makePDF(data);
   const hash=await digest(bytes);
   if(!releasing) return pdfResponse(bytes,filename(data),hash);
@@ -127,12 +127,12 @@ async function api(request, env, url) {
     const origin=request.headers.get('Origin');
     if(origin && origin!==url.origin && origin!==env.SITE_ORIGIN) return fail('Запрос отклонён.',403);
     if(!request.headers.get('Content-Type')?.startsWith('application/json')) return fail('Ожидается JSON.',415);
-    const bodyLimit=path==='/api/catalog' ? 900000 :
+    const bodyLimit=path==='/api/catalog' ? CATALOG_BYTE_LIMIT+1024 :
       path==='/api/issue' || path==='/api/preview' ? 524288 : 200000;
     if(Number(request.headers.get('Content-Length'))>bodyLimit) return fail('Слишком много данных.',413);
     try {
       const raw=await request.text();
-      if(raw.length>bodyLimit) return fail('Слишком много данных.',413);
+      if(new TextEncoder().encode(raw).length>bodyLimit) return fail('Слишком много данных.',413);
       body=JSON.parse(raw);
       if(!body || typeof body!=='object' || Array.isArray(body)) return fail('Ожидается объект JSON.');
     } catch { return fail('Не удалось прочитать данные.'); }
@@ -158,7 +158,7 @@ async function api(request, env, url) {
     if(body.version && body.confirmReplace!==true) return fail('Подтвердите замену каталога.',409);
     const catalog={version:crypto.randomUUID(),products};
     const value=JSON.stringify(catalog);
-    if(new TextEncoder().encode(value).length>850000) return fail('Каталог слишком большой. Сократите объём дополнительных данных.',413);
+    if(new TextEncoder().encode(value).length>CATALOG_BYTE_LIMIT) return fail('Каталог слишком большой. Сократите объём дополнительных данных.',413);
     const current=await setting(DB,'catalog');
     const currentVersion=JSON.parse(current || 'null')?.version ?? null;
     const stale=()=>fail('Каталог уже обновили. Закройте окно, обновите страницу и повторите загрузку.',409);
@@ -230,7 +230,9 @@ export default {
       if(!asset || !['GET','HEAD'].includes(request.method)) return new Response('Страница не найдена.',{status:404});
       return new Response(request.method==='HEAD'?null:asset.data,{headers:{
         'Content-Type':asset.type,'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-        'Cache-Control':asset.type.startsWith('font')?'public, max-age=86400':'no-cache',
+        'Cache-Control':/^\/(?:chunk|spreadsheet)-[A-Z0-9]+\.js$/.test(url.pathname)
+          ?'public, max-age=31536000, immutable'
+          :asset.type.startsWith('font')?'public, max-age=86400':'no-cache',
         'Content-Security-Policy':"default-src 'self'; style-src 'self'; script-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'self'",
       }});
     } catch(error) {

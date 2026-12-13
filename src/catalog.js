@@ -1,6 +1,7 @@
 import { clean } from './shared.js';
 
-export const CATALOG_LIMIT=1000;
+export const CATALOG_LIMIT=1004;
+export const CATALOG_BYTE_LIMIT=2500000;
 const fields={name:240,sku:200,unit:60};
 
 export function productErrors(product) {
