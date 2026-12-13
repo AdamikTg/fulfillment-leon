@@ -149,8 +149,8 @@ async function api(request, env, url) {
     return json(JSON.parse(await setting(DB,'catalog') || 'null') || {version:null,products:[]});
   }
   if(path==='/api/catalog' && method==='PUT') {
-    if(!Array.isArray(body.products) || !body.products.length || body.products.length>CATALOG_LIMIT) {
-      return fail('В каталоге должно быть от 1 до '+CATALOG_LIMIT+' товаров.',422);
+    if(!Array.isArray(body.products) || body.products.length>CATALOG_LIMIT || (!body.products.length && body.version===null)) {
+      return fail('Проверьте количество товаров. Максимум — '+CATALOG_LIMIT+'.',422);
     }
     const products=body.products.map(sanitizeProduct);
     if(products.some(item=>!item)) return fail('Проверьте данные товаров.',422);

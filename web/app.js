@@ -1,13 +1,17 @@
 import { createCatalog } from './catalog.js';
 import { navigationMarkup, bindNavigation } from './navigation.js';
-import { clean, columns, dateText, emptyRow, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
+import { clean, columns, dateText, emptyRow, hasPosition, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
 
 const app=document.querySelector('#app');
 const dialog=document.querySelector('#dialog');
 const notice=document.querySelector('#notice');
 const routes={new:'Новый документ',history:'История',clients:'Клиенты',catalog:'Каталог товаров',org:'Реквизиты ИП'};
 const clientFields={name:'Название',inn:'ИНН',kpp:'КПП',code:'Внутренний номер',address:'Адрес'};
-const orgFields={name:'Наименование ИП',inn:'ИНН',kpp:'КПП',address:'Адрес',bank:'Банк',bik:'БИК',account:'Расчётный счёт',correspondent:'Корреспондентский счёт'};
+const orgFields={name:'Наименование ИП',inn:'ИНН',kpp:'КПП (только для ООО, необязательно)',address:'Адрес',bank:'Банк',bik:'БИК',account:'Расчётный счёт',correspondent:'Корреспондентский счёт'};
+const routeFromHash=()=>{
+  const route=location.hash.slice(1);
+  return Object.hasOwn(routes,route)?route:'new';
+};
 const escape = value => String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const icons={
   download:'<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M2.5 10.5v3h11v-3"/></svg>',
@@ -169,19 +173,20 @@ async function openDesk() {
   draft.number=desk.numbers.invoice;
   dirty=false;
   fieldErrors={};
-  history.replaceState(null,'','#new');
-  openPage('new');
+  const target=routeFromHash();
+  history.replaceState(null,'','#'+target);
+  openPage(target);
 }
 const catalog=createCatalog({api,dialog,openDialog,escape,field,button,displayError,msg,showNotice});
 
 function openPage(target) {
-  page=routes[target]?target:'new';
+  page=Object.hasOwn(routes,target)?target:'new';
   document.title=routes[page]+' — Фулфилмент';
   app.innerHTML='<div class="shell">'+navigationMarkup(brand,routes,page)+
-    '<main id="main" class="work" tabindex="-1"><header class="page-head"><div><h1>'+routes[page]+'</h1>'+
+    '<main id="main" class="work'+(page==='new'?' document-work':'')+'" tabindex="-1"><header class="page-head"><div><h1>'+routes[page]+'</h1>'+
     '</div></header><div id="view"></div></main></div>';
   const menu=bindNavigation(app);
-  document.querySelector('#logout').onclick=()=>{
+  const requestLogout=()=>{
     menu.close();
     if(dirty) {
       openDialog('Выйти из Фулфилмента?', '<p class="muted">Несохранённые позиции и поля документа будут потеряны.</p>'+
@@ -190,6 +195,7 @@ function openPage(target) {
       dialog.querySelector('#exit-desk').onclick=logout;
     } else logout();
   };
+  app.querySelectorAll('[data-logout]').forEach(button=>button.onclick=requestLogout);
   if(page==='new') renderEditor();
   if(page==='history') renderHistory();
   if(page==='clients') renderClients();
@@ -207,7 +213,16 @@ async function logout() {
     renderAuth();
   } catch(problem) {showNotice(msg(problem));}
 }
-window.addEventListener('hashchange',()=>{if(sessionActive && loginFlow!=='first') openPage(location.hash.slice(1));});
+window.addEventListener('hashchange',()=>{if(sessionActive && loginFlow!=='first') openPage(routeFromHash());});
+document.querySelector('.skip').onclick=event=>{
+  event.preventDefault();
+  const main=document.querySelector('#main');
+  main.tabIndex=-1;
+  main.focus();
+};
+matchMedia('(min-width:768px)').addEventListener('change',event=>{
+  if(event.matches) document.querySelector('#navigation[open]')?.close();
+});
 window.addEventListener('beforeunload',event=>{
   if(dirty && sessionActive) {event.preventDefault();event.returnValue='';}
 });
@@ -313,7 +328,7 @@ function renderRows() {
     if(!target) return;
     const index=Number(target.dataset.remove);
     const removed=draft.rows.splice(index,1)[0];
-    const hadData=Object.values(removed).some(value=>clean(value));
+    const hadData=hasPosition(removed);
     const replaced=!draft.rows.length;
     if(replaced) draft.rows.push(emptyRow());
     invalidate();
@@ -373,7 +388,7 @@ function addPasted(value) {
   addPositions(parsePaste(value));
 }
 function addPositions(rows) {
-  const positions=draft.rows.filter(row=>Object.values(row).some(value=>clean(value)));
+  const positions=draft.rows.filter(hasPosition);
   if(positions.length+rows.length>MAX_ROWS) throw Error('Максимум '+MAX_ROWS+' строк в документе.');
   draft.rows=[...positions,...rows];
   invalidate();
@@ -471,6 +486,9 @@ function openDialog(title,content,kind='') {
 dialog.addEventListener('close',()=>{
   if(previewUrl && !dialog.open) {URL.revokeObjectURL(previewUrl);previewUrl='';}
 });
+let backdropPointer=false;
+dialog.addEventListener('pointerdown',event=>{backdropPointer=event.target===dialog;});
+dialog.addEventListener('click',event=>{if(backdropPointer && event.target===dialog) dialog.close();});
 function clientRemoveButton(item) {
   return '<button type="button" class="icon-btn client-remove" title="Удалить клиента" data-remove-client="'+item.id+'" aria-label="Удалить клиента '+escape(item.name)+'">'+icons.close+'</button>';
 }
@@ -713,7 +731,7 @@ if(typeof __GITHUB_PAGES__!=='undefined' && __GITHUB_PAGES__) {
   app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Фулфилмент"><div class="brand">'+brand+'</div>'+
     '<h1>Счета и акты</h1><p class="muted">Вход, выпуск документов и общая история станут доступны после подключения сервера.</p></section></main>';
 } else if(resetToken) {
-  history.replaceState(null,'','/');
+  history.replaceState(null,'','/'+location.hash);
   renderAuth('reset',resetToken);
 } else {
   try {

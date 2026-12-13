@@ -1,13 +1,18 @@
 export const MAX_ROWS = 500;
 export const TYPES = { invoice: 'Счёт на оплату', act: 'Акт выполненных работ' };
 export const columns = [
-  { key: 'name', label: 'Наименование', placeholder: 'Название услуги' },
+  { key: 'name', label: 'Наименование', placeholder: 'Наименование товара или услуги' },
   { key: 'qty', label: 'Количество', placeholder: '0' },
-  { key: 'unit', label: 'Ед. изм.', placeholder: 'шт.' },
+  { key: 'unit', label: 'Ед. изм.', placeholder: '' },
   { key: 'price', label: 'Цена, ₽', placeholder: '0,00' },
 ];
-export const emptyRow = () => ({ name: '', qty: '', unit: '', price: '' });
+export const DEFAULT_UNIT = 'шт.';
+export const emptyRow = () => ({ name: '', qty: '', unit: DEFAULT_UNIT, price: '' });
 export const clean = value => String(value ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').trim();
+export const hasPosition = row => columns.some(({key})=>{
+  const value=clean(row?.[key]);
+  return value && (key!=='unit' || value!==DEFAULT_UNIT);
+});
 
 function decimal(value) {
   const match = clean(value).match(/^(\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[.,](\d{1,6}))?$/u);
@@ -29,7 +34,7 @@ export function inspectRows(input) {
   let total = 0n;
   input.forEach((source, index) => {
     const row = Object.fromEntries(columns.map(({ key }) => [key, clean(source?.[key])]));
-    if (!Object.values(row).some(Boolean)) return;
+    if (!hasPosition(row)) return;
     const qty = decimal(row.qty);
     const price = decimal(row.price);
     const issues = {};

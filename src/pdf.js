@@ -105,7 +105,7 @@ export async function makePDF(data) {
     bankLines.forEach((value,index)=>put(value,left+5,y+4+11*index));
     put('Банк получателя',left+5,bankEnd-12,7);
     put('ИНН '+org.inn,left+5,bankEnd+4);
-    put('КПП '+(org.kpp || ''),middle+5,bankEnd+4);
+    if(org.kpp) put('КПП '+org.kpp,middle+5,bankEnd+4);
     recipientLines.forEach((value,index)=>put(value,left+5,idsEnd+4+index*11));
     put('Получатель',left+5,end-12,7);
     values.forEach(([label,value],index)=>{

@@ -13,7 +13,8 @@ async function login(page) {
 }
 
 async function navigate(page,label) {
-  await page.getByRole('button',{name:'Открыть меню'}).click();
+  const menu=page.getByRole('button',{name:'Открыть меню'});
+  if(await menu.isVisible()) await menu.click();
   await page.getByRole('navigation',{name:'Разделы'}).getByRole('link',{name:label,exact:true}).click();
   await expect(page.getByRole('heading',{name:label,exact:true})).toBeVisible();
 }
@@ -380,6 +381,91 @@ test('вставка понимает три разделителя, десят�
   await preview(page);
 });
 
+test('прямая ссылка, ручной каталог, единица по умолчанию и итог при прокрутке',async ({page},testInfo)=>{
+  test.slow();
+  await page.goto('/#catalog');
+  await page.getByLabel('Пароль',{exact:true}).fill(password);
+  await page.getByRole('button',{name:'Войти',exact:true}).click();
+  await expect(page).toHaveURL(/#catalog$/);
+  await expect(page.getByRole('heading',{name:'Каталог товаров'})).toBeVisible();
+  await page.getByRole('link',{name:'К содержанию'}).press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  await expect(page).toHaveURL(/#catalog$/);
+  await navigate(page,'Новый документ');
+  await page.getByRole('button',{name:'Выбрать из каталога'}).click();
+  await page.getByRole('link',{name:'Перейти в каталог и загрузить товары'}).click();
+  await expect(page).toHaveURL(/#catalog$/);
+  const add=page.getByRole('button',{name:'Добавить товар',exact:true});
+  const dialog=page.getByRole('dialog',{name:'Добавить товар'});
+  await add.click();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await add.click();
+  await page.getByRole('button',{name:'Закрыть окно'}).click();
+  await expect(dialog).toBeHidden();
+  await add.click();
+  await page.mouse.click(6,6);
+  await expect(dialog).toBeHidden();
+  await add.click();
+  await dialog.getByLabel('Название',{exact:true}).fill('Шуруповёрт Бош');
+  await dialog.getByLabel('Артикул',{exact:true}).fill('B-001');
+  await page.getByRole('button',{name:'Сохранить товар'}).click();
+  await expect(page.getByRole('cell',{name:'Шуруповёрт Bosch',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Изменить Шуруповёрт Bosch'}).click();
+  await page.getByLabel('Артикул',{exact:true}).fill('B-002');
+  await page.getByRole('button',{name:'Сохранить товар'}).click();
+  await expect(page.getByRole('cell',{name:'B-002'})).toBeVisible();
+  await navigate(page,'Новый документ');
+  await page.getByRole('button',{name:'Выбрать из каталога'}).click();
+  await expect(page.getByRole('checkbox',{name:/B-002/})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.locator('#name-0').fill('Работа');
+  await page.locator('#qty-0').fill('2');
+  await page.locator('#price-0').fill('1500');
+  await expect(page.locator('#unit-0')).toHaveValue('шт.');
+  await expect(page.locator('#total')).toHaveText(/3\s000,00 ₽/);
+  await page.locator('#unit-0').fill('');
+  await expect(page.locator('#unit-0-error')).toHaveText('Укажите единицу');
+  await page.locator('#unit-0').fill('шт.');
+  await page.getByRole('button',{name:'Добавить строку'}).click();
+  await expect(page.locator('#unit-3')).toHaveValue('шт.');
+  for(const [width,height] of [[1440,900],[1024,768],[800,900],[768,1024],[540,720],[390,844],[320,640]]) {
+    await page.setViewportSize({width,height});
+    await expect(page.locator('#issue')).toBeInViewport();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    await page.locator('#price-3').scrollIntoViewIfNeeded();
+    await expect(page.locator('#preview')).toBeInViewport();
+    await expect(page.locator('#issue')).toBeInViewport();
+    const toggle=page.getByRole('button',{name:'Открыть меню'});
+    if(width>=768) {
+      await expect(toggle).toBeHidden();
+      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(5);
+      await expect(page.locator('.desktop-nav [aria-current="page"]')).toHaveText('Новый документ');
+    } else await expect(toggle).toBeVisible();
+    await page.screenshot({path:testInfo.outputPath('editor-'+width+'.png')});
+  }
+  for(let index=0;index<12;index++) await page.getByRole('button',{name:'Добавить строку'}).click();
+  for(const [width,height] of [[1440,900],[390,844]]) {
+    await page.setViewportSize({width,height});
+    await page.locator('#price-15').scrollIntoViewIfNeeded();
+    await expect(page.locator('#preview')).toBeInViewport();
+    await expect(page.locator('#issue')).toBeInViewport();
+  }
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.getByRole('button',{name:'Открыть меню'}).click();
+  await expect(page.locator('#navigation')).toHaveCSS('animation-name','none');
+  await page.keyboard.press('Escape');
+  await navigate(page,'Реквизиты ИП');
+  const kpp=page.getByLabel('КПП (только для ООО, необязательно)');
+  await kpp.fill('');
+  await page.getByRole('button',{name:'Сохранить реквизиты'}).click();
+  await expect(page.locator('#notice')).toHaveText('Реквизиты сохранены.');
+  await navigate(page,'Каталог товаров');
+  await page.getByRole('button',{name:'Удалить Шуруповёрт Bosch'}).click();
+  await page.getByRole('button',{name:'Удалить товар',exact:true}).click();
+  await expect(page.getByText('Каталог пуст. Добавьте товар или загрузите Excel.')).toBeVisible();
+});
+
 test('общий каталог Excel и боковое меню',async ({page},testInfo)=>{
   test.slow();
   const {utils,write}=await import('xlsx');
@@ -393,8 +479,12 @@ test('общий каталог Excel и боковое меню',async ({page},
   for(const width of [1440,390]) {
     await page.setViewportSize({width,height:844});
     const toggle=page.getByRole('button',{name:'Открыть меню'});
+    if(width>=768) {
+      await expect(toggle).toBeHidden();
+      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(5);
+      continue;
+    }
     await expect(toggle).toBeVisible();
-    await expect(page.locator('.topbar nav')).toHaveCount(0);
     await toggle.click();
     const menu=page.getByRole('dialog',{name:'Разделы'});
     await expect(menu).toBeVisible();
@@ -481,8 +571,7 @@ test('общий каталог Excel и боковое меню',async ({page},
   for(let index=1;index<=3;index++) {
     await expect(page.locator('#qty-'+index)).toHaveValue('');
     await expect(page.locator('#price-'+index)).toHaveValue('');
-    await expect(page.locator('#unit-'+index)).toHaveValue('');
-    await page.locator('#unit-'+index).fill('шт.');
+    await expect(page.locator('#unit-'+index)).toHaveValue('шт.');
     await page.locator('#qty-'+index).fill(String(index));
     await page.locator('#price-'+index).fill(String(index*10));
   }
@@ -491,7 +580,7 @@ test('общий каталог Excel и боковое меню',async ({page},
   await search.fill('SKU-101');
   await page.getByRole('checkbox',{name:/Товар 101/}).check();
   await page.getByRole('button',{name:'Добавить выбранные (1)'}).click();
-  await page.locator('#unit-4').fill('шт.');
+  await expect(page.locator('#unit-4')).toHaveValue('шт.');
   await page.locator('#qty-4').fill('1');
   await page.locator('#price-4').fill('12,50');
   await expect(page.locator('#positions tr')).toHaveCount(5);
@@ -509,6 +598,7 @@ test('общий каталог Excel и боковое меню',async ({page},
 });
 
 test('выход из бокового меню завершает сеанс',async ({page})=>{
+  await page.setViewportSize({width:390,height:844});
   await login(page);
   await page.getByRole('button',{name:'Открыть меню'}).click();
   await page.getByRole('button',{name:'Выйти',exact:true}).click();
@@ -526,6 +616,7 @@ test('удаление клиента из раздела и из чернови
   const first=await createClient('Тестовый клиент для истории','0000000021');
   const second=await createClient('Тестовый клиент для черновика','0000000022');
   await page.reload();
+  await expect(page.getByRole('heading',{name:'Новый документ',exact:true})).toBeVisible();
   await navigate(page,'Клиенты');
   const actionRow=page.getByRole('row').filter({hasText:first.name});
   for(const width of [1440,390]) {
@@ -588,7 +679,7 @@ test('удаление клиента из раздела и из чернови
   expect(staleEdit.status()).toBe(404);
 
   await page.reload();
-  await navigate(page,'Клиенты');
+  await expect(page.getByRole('heading',{name:'Клиенты',exact:true})).toBeVisible();
   await expect(page.getByText(first.name,{exact:true})).toHaveCount(0);
   await expect(page.getByText(second.name,{exact:true})).toHaveCount(0);
 });

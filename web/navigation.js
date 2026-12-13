@@ -13,11 +13,15 @@ const menuIcon='<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 2
   [4.25,9.25,14.25].map(y=>'<rect x="2" y="'+y+'" width="16" height="1.5" rx=".75"/>').join('')+'</svg>';
 
 export function navigationMarkup(brand,routes,current) {
+  const links=withIcons=>Object.entries(routes).map(([id,label])=>
+    '<a href="#'+id+'"'+(id===current?' aria-current="page"':'')+'>'+(withIcons?icon(id):'')+label+'</a>').join('');
   return '<header class="topbar"><button type="button" class="btn menu-toggle" id="open-menu" aria-label="Открыть меню" aria-haspopup="dialog" aria-controls="navigation" aria-expanded="false">'+
-    menuIcon+'</button><a class="brand" href="#new">'+brand+'</a></header><dialog class="navigation" id="navigation" aria-labelledby="nav-title"><div class="drawer">'+
+    menuIcon+'</button><a class="brand" href="#new">'+brand+'</a><nav class="desktop-nav" aria-label="Разделы">'+links(false)+
+    '</nav><button type="button" class="btn flat desktop-logout" data-logout>Выйти</button></header>'+
+    '<dialog class="navigation" id="navigation" aria-labelledby="nav-title"><div class="drawer">'+
     '<div class="drawer-head"><h2 id="nav-title">Разделы</h2><button class="btn flat menu-toggle" id="close-menu" type="button" aria-label="Закрыть меню">'+icon('close')+'</button></div>'+
-    '<nav aria-label="Разделы">'+Object.entries(routes).map(([id,label])=>'<a href="#'+id+'"'+(id===current?' aria-current="page"':'')+'>'+icon(id)+label+'</a>').join('')+
-    '</nav><div class="drawer-actions"><button type="button" class="btn flat drawer-logout" id="logout">'+icon('logout')+'Выйти</button></div></div></dialog>';
+    '<nav aria-label="Разделы">'+links(true)+
+    '</nav><div class="drawer-actions"><button type="button" class="btn flat drawer-logout" data-logout>'+icon('logout')+'Выйти</button></div></div></dialog>';
 }
 
 export function bindNavigation(root) {
