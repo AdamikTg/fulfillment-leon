@@ -44,3 +44,28 @@ CREATE TABLE IF NOT EXISTS resets (
   expires BIGINT NOT NULL,
   auth_version TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS telegram_group (
+  singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+  chat_id BIGINT CHECK (chat_id < 0),
+  title TEXT,
+  revision INTEGER NOT NULL DEFAULT 0,
+  reset_at BIGINT NOT NULL DEFAULT 0
+);
+
+INSERT INTO telegram_group (singleton) VALUES (TRUE) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS telegram_requests (
+  chat_id BIGINT NOT NULL CHECK (chat_id < 0),
+  message_id BIGINT NOT NULL CHECK (message_id > 0),
+  sender_id BIGINT NOT NULL CHECK (sender_id > 0),
+  client TEXT NOT NULL,
+  service TEXT NOT NULL,
+  quantity NUMERIC(18,6) NOT NULL CHECK (quantity > 0),
+  price NUMERIC(14,2) NOT NULL CHECK (price >= 0),
+  original_text TEXT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (chat_id, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS telegram_requests_received_at ON telegram_requests (received_at);

@@ -7,7 +7,7 @@ export function openDatabase({DATABASE_URL,POSTGRES_URL} = process.env) {
   return new pg.Pool({connectionString,max:4,connectionTimeoutMillis:10000});
 }
 
-async function transaction(pool,callback) {
+export async function transaction(pool,callback) {
   const client=await pool.connect();
   try {
     await client.query('BEGIN');

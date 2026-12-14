@@ -2,10 +2,25 @@ import express from 'express';
 import worker from './dist/server/index.js';
 import { hasSessionCookie } from './src/auth.js';
 import { databaseBinding, migrateDatabase, openDatabase } from './src/database.js';
+import { mountTelegram } from './src/telegram.js';
 
 const app=express();
 app.disable('x-powered-by');
 let databaseReady;
+
+function getDatabase() {
+  if(!databaseReady) {
+    const pool=openDatabase();
+    databaseReady=migrateDatabase(pool).then(()=>pool).catch(async error=>{
+      await pool.end();
+      databaseReady=undefined;
+      throw error;
+    });
+  }
+  return databaseReady;
+}
+
+mountTelegram(app,getDatabase);
 
 app.use(async (incoming,outgoing)=>{
   const protocol=process.env.VERCEL ? 'https' : 'http';
@@ -35,15 +50,7 @@ app.use(async (incoming,outgoing)=>{
     if(!process.env.DATABASE_URL && !process.env.POSTGRES_URL) {
       return outgoing.status(503).json({error:'База данных ещё не подключена.'});
     }
-    if(!databaseReady) {
-      const pool=openDatabase();
-      databaseReady=migrateDatabase(pool).then(()=>databaseBinding(pool)).catch(async error=>{
-        await pool.end();
-        databaseReady=undefined;
-        throw error;
-      });
-    }
-    database=await databaseReady;
+    database=databaseBinding(await getDatabase());
   }
   const response=await worker.fetch(request,{...process.env,DB:database});
   outgoing.writeHead(response.status,Object.fromEntries(response.headers));
