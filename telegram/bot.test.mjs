@@ -63,6 +63,7 @@ test('группа, роли, подтверждение после записи
   assert.equal(state, null);
   assert.deepEqual(calls.at(-1), ['leaveChat', { chat_id: -101 }]);
   await bot.handle(join(-102, OWNER));
+  assert.match(calls.at(-1)[1].text, /^Здравствуйте![\s\S]+Инструкция[\s\S]+\/schet/);
   await bot.handle(join(-103, OWNER));
   assert.equal(state, '-102');
   assert.deepEqual(calls.at(-1), ['leaveChat', { chat_id: -103 }]);
@@ -70,6 +71,16 @@ test('группа, роли, подтверждение после записи
   assert.match(calls.at(-1)[1].text, /только владельцу/);
   await bot.handle(click(STAFF, 'reset'));
   assert.deepEqual(calls.at(-1)[0], 'answerCallbackQuery');
+  for (const context of [chat(STAFF), group(-102)]) {
+    await bot.handle(message(context, STAFF, '/start@testbot'));
+    assert.match(calls.at(-1)[1].text, /Если нужна инструкция/);
+    const instructions = calls.at(-1)[1].reply_markup.inline_keyboard[0][0];
+    assert.equal(instructions.text, 'Инструкция');
+    await bot.handle(click(STAFF, instructions.callback_data, { chat: context }));
+    assert.match(calls.at(-1)[1].text, /^Инструкция[\s\S]+20,50/);
+  }
+  await bot.handle(click(STAFF, 'instructions', { chat: group(-103) }));
+  assert.equal(calls.at(-1)[0], 'answerCallbackQuery');
   let length = calls.length;
   await bot.handle(message(group(-102), STAFF, 'Переписка группы'));
   await bot.handle(message(group(-102), '333', '/schet ' + forms[0]));

@@ -20,6 +20,11 @@ export function createBot({ telegram, site, username, stats, now = Date.now }) {
   const answer = (id, text) => telegram('answerCallbackQuery', { callback_query_id: id, text })
     .catch(ignoreUnavailableChat);
   const button = (text, callback_data) => ({ text, callback_data });
+  const greeting = 'Здравствуйте! Я бот «Фулфилмент». Принимаю заявки на счёт и передаю их на сайт.';
+  const welcome = (chat, joined = false) => send(chat, joined ?
+    greeting + '\n\n' + HELP :
+    greeting + '\n\nЕсли нужна инструкция, нажмите кнопку ниже.',
+  [[button('Инструкция', 'instructions')]]);
 
   async function admin(chat) {
     const state = await site('/status').catch(() => null);
@@ -37,6 +42,18 @@ export function createBot({ telegram, site, username, stats, now = Date.now }) {
 
   async function callback(query) {
     const { message, from, id, data } = query;
+    if (data === 'instructions') {
+      const chat = message?.chat;
+      if (isGroup(chat)) {
+        const state = await site('/status').catch(() => null);
+        if (!state) return answer(id, 'Связь с сайтом недоступна. Попробуйте позже.');
+        if (state.chat_id !== String(chat.id)) return answer(id, 'Инструкция доступна в рабочей группе или в личном чате с ботом.');
+      } else if (chat?.type !== 'private' || chat.id !== from?.id) {
+        return answer(id);
+      }
+      await answer(id);
+      return send(chat.id, HELP);
+    }
     if (data === 'retry') {
       const original = message?.reply_to_message;
       const sender = String(from?.id);
@@ -96,8 +113,8 @@ export function createBot({ telegram, site, username, stats, now = Date.now }) {
       const result = await site('/group', {
         chatId: String(chat.id), title: chat.title || '', senderId: String(from.id), date,
       });
-      if (!result.allowed) await leave(chat.id);
-      return;
+      if (!result.allowed) return leave(chat.id);
+      return welcome(chat.id, true);
     }
 
     const message = update.message;
@@ -110,11 +127,13 @@ export function createBot({ telegram, site, username, stats, now = Date.now }) {
       if (chat.type === 'private') return send(chat.id, 'Админка доступна только владельцу.');
       return;
     }
-    if (!isGroup(chat)) {
+    if (chat.type === 'private') {
+      if (command.name === 'start') return welcome(chat.id);
       return send(chat.id, command.name === 'help' ? HELP : 'Команда /schet работает в рабочей группе. Инструкция доступна по /help.');
     }
+    if (!isGroup(chat)) return;
     const senderId = String(from?.id);
-    if (senderId !== OWNER && senderId !== STAFF) return;
+    if (command.name === 'schet' && senderId !== OWNER && senderId !== STAFF) return;
     const chatId = String(chat.id);
     async function retry() {
       await stats.error();
@@ -127,6 +146,7 @@ export function createBot({ telegram, site, username, stats, now = Date.now }) {
       return send(chat.id, 'Связь с сайтом недоступна. Повторите команду позже.');
     }
     if (state.chat_id !== chatId) return leave(chat.id);
+    if (command.name === 'start') return welcome(chat.id);
     if (command.name === 'help') return send(chat.id, HELP);
     const parsed = message.text.length <= MAX_COMMAND ? parseOrder(command.args) : { error: 'Сократите текст заявки до 4096 символов.' };
     if (parsed.error) {
