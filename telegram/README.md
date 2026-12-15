@@ -5,7 +5,7 @@
 | Где | Переменные окружения |
 | --- | --- |
 | Vercel, Production | `TELEGRAM_INTAKE_SECRET`. Случайный секрет длиной не менее 32 символов. Существующее подключение к Neon остаётся прежним. |
-| H1Cloud | `TELEGRAM_BOT_TOKEN`, тот же `TELEGRAM_INTAKE_SECRET`, `FULFILLMENT_URL=https://fulfillment-vercel.vercel.app`, `TELEGRAM_STATE_DIR` с путём к постоянной папке для счётчика ошибок. |
+| H1Cloud | `TELEGRAM_BOT_TOKEN`, тот же `TELEGRAM_INTAKE_SECRET`, `FULFILLMENT_URL=https://fulfillment-helper.vercel.app`, `TELEGRAM_STATE_DIR` с путём к постоянной папке для счётчика ошибок. |
 
 Команда запуска из каталога с файлами бота — `node start.mjs`. В BotFather должен быть включён режим конфиденциальности. Выдавать боту права администратора группы не требуется. Запущенный ранее экземпляр бота следует остановить перед запуском нового.
 
