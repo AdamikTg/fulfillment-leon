@@ -1,3 +1,4 @@
+import { createPickupView } from './pickup.js';
 import { createCatalog } from './catalog.js';
 import { navigationMarkup, bindNavigation } from './navigation.js';
 import { clean, columns, dateText, emptyRow, hasPosition, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
@@ -5,7 +6,7 @@ import { clean, columns, dateText, emptyRow, hasPosition, inspectRows, MAX_ROWS,
 const app=document.querySelector('#app');
 const dialog=document.querySelector('#dialog');
 const notice=document.querySelector('#notice');
-const routes={new:'Новый документ',history:'История',clients:'Клиенты',catalog:'Каталог товаров',org:'Реквизиты ИП'};
+const routes={new:'Новый документ',pickup:'Забор товара',history:'История',clients:'Клиенты',catalog:'Каталог товаров',org:'Реквизиты ИП'};
 const clientFields={name:'Название',inn:'ИНН',kpp:'КПП',code:'Внутренний номер',address:'Адрес'};
 const orgFields={name:'Наименование ИП',inn:'ИНН',kpp:'КПП (только для ООО, необязательно)',address:'Адрес',bank:'Банк',bik:'БИК',account:'Расчётный счёт',correspondent:'Корреспондентский счёт'};
 const routeFromHash=()=>{
@@ -178,6 +179,7 @@ async function openDesk() {
   openPage(target);
 }
 const catalog=createCatalog({api,dialog,openDialog,escape,field,button,displayError,msg,showNotice});
+const pickups=createPickupView({api,dialog,openDialog,escape,field,button,displayError,msg,loading});
 
 function openPage(target) {
   page=Object.hasOwn(routes,target)?target:'new';
@@ -197,6 +199,7 @@ function openPage(target) {
   };
   app.querySelectorAll('[data-logout]').forEach(button=>button.onclick=requestLogout);
   if(page==='new') renderEditor();
+  if(page==='pickup') pickups.render(document.querySelector('#view'));
   if(page==='history') renderHistory();
   if(page==='clients') renderClients();
   if(page==='catalog') catalog.render(document.querySelector('#view'));
@@ -562,8 +565,10 @@ function clientDialog(item,fromEditor=false) {
     Object.entries(clientFields).map(([key,label])=>field(key,label,item?.[key],{prefix:'client-',numeric:key==='inn'||key==='kpp',
       className:key==='name'||key==='address'?'full':'',max:{name:120,inn:12,kpp:9,code:35,address:210}[key]})).join('')+
     '</div><p class="error" role="status" hidden></p><div class="form-actions">'+(fromEditor?button('К списку',{id:'back-to-picker'}):'')+
+    (item && !fromEditor ? button('Пригласить в Telegram',{id:'pickup-invite'}) : '')+
     button('Сохранить клиента',{type:'submit',className:'primary'})+'</div></form>');
   dialog.querySelector('#back-to-picker')?.addEventListener('click',()=>clientPicker());
+  dialog.querySelector('#pickup-invite')?.addEventListener('click',()=>pickups.invite(item));
   const form=dialog.querySelector('form');
   clearFieldOnInput(form);
   form.onsubmit=event=>{

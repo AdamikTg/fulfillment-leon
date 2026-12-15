@@ -69,3 +69,47 @@ CREATE TABLE IF NOT EXISTS telegram_requests (
 );
 
 CREATE INDEX IF NOT EXISTS telegram_requests_received_at ON telegram_requests (received_at);
+
+
+CREATE TABLE IF NOT EXISTS pickup_access_codes (
+  code_hash TEXT PRIMARY KEY,
+  telegram_id BIGINT NOT NULL,
+  expires TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pickup_staff_sessions (
+  session_key TEXT PRIMARY KEY,
+  telegram_id BIGINT NOT NULL,
+  expires TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pickup_invites (
+  token_hash TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  expires TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pickup_links (
+  telegram_id BIGINT PRIMARY KEY,
+  client_id TEXT UNIQUE NOT NULL REFERENCES clients(id) ON DELETE CASCADE
+);
+
+CREATE SEQUENCE IF NOT EXISTS pickup_number;
+CREATE TABLE IF NOT EXISTS pickups (
+  id UUID PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  client_name TEXT NOT NULL,
+  telegram_id BIGINT NOT NULL,
+  number BIGINT UNIQUE,
+  submitted TIMESTAMPTZ,
+  address TEXT,
+  phone TEXT,
+  file_name TEXT,
+  attachment BYTEA,
+  last_message BIGINT NOT NULL DEFAULT 0,
+  collected TIMESTAMPTZ,
+  quantity NUMERIC(18,6),
+  unit TEXT,
+  delivery TEXT CHECK (delivery IN ('pending','sending','sent','failed')),
+  delivery_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pickup_open_draft ON pickups (telegram_id) WHERE number IS NULL;
+CREATE INDEX IF NOT EXISTS pickups_customer_history ON pickups (telegram_id, number DESC);
+CREATE INDEX IF NOT EXISTS pickups_pending_notice ON pickups (number) WHERE delivery='pending';

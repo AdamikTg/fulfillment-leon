@@ -35,6 +35,7 @@ function rawToken(request) {
   return /(?:^|;\s*)reestr_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.get('Cookie') || '')?.[1];
 }
 export const hasSessionCookie=request=>Boolean(rawToken(request));
+export const sessionKey=request=>rawToken(request)?digest(rawToken(request)):null;
 async function passwordState(env) {
   const current = await setting(env.DB,'password');
   const hash = current || env.INITIAL_PASSWORD_HASH;

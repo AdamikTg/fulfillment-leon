@@ -270,11 +270,11 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 .drawer-head {display:flex;align-items:center;justify-content:space-between;gap:8px}
 .drawer nav {display:grid;gap:4px}
 .drawer nav a {display:flex;align-items:center;gap:10px;min-height:42px;padding:8px 10px;border-left:2px solid transparent;border-radius:4px;color:var(--ink);text-decoration:none;font-size:14px}
-.drawer nav a[aria-current="page"] {border-left-color:var(--accent);background:var(--accent-soft);color:#853416}
+.drawer nav a[aria-current="page"] {border-left-color:var(--accent);border-radius:0}
 .drawer-actions {margin-top:auto;border-top:1px solid var(--border);padding-top:10px;display:grid;gap:2px}
 .drawer-actions .btn {justify-content:flex-start;gap:10px}
 .drawer-logout svg {color:var(--error)}
-@media (hover:hover) and (pointer:fine) {.drawer nav a:hover {background:#f0ede7}}
+@media (hover:hover) and (pointer:fine) {.drawer nav a:not([aria-current]):hover {background:#f0ede7}}
 @media (prefers-reduced-motion:no-preference) {
   .navigation[open] {animation:slide-menu .18s cubic-bezier(.23,1,.32,1)}
   @keyframes slide-menu {from {transform:translateX(-100%)} to {transform:none}}
@@ -305,4 +305,16 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 @media (max-width:700px) {
   .clients-list th:last-child,.clients-list td:last-child:not([colspan]) {position:sticky;right:0;border-left:1px solid var(--rule)}
   .clients-list td:last-child:not([colspan]) {background:var(--white)}
+}
+
+.pickup-details {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 14px;margin:0}
+.pickup-details dt {font-weight:600}
+.pickup-details dd {margin:0;overflow-wrap:anywhere}
+.pickup-list td {overflow-wrap:anywhere}
+#pickup-collect {display:grid;gap:12px}
+#pickup-collect[hidden] {display:none}
+@media(min-width:768px) and (max-width:880px) {
+  .topbar {padding-inline:13px;gap:6px}
+  .desktop-nav {min-width:0;flex-wrap:wrap;justify-content:center}
+  .desktop-nav a {padding-inline:5px}
 }

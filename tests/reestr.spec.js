@@ -439,7 +439,7 @@ test('прямая ссылка, ручной каталог, единица п�
     const toggle=page.getByRole('button',{name:'Открыть меню'});
     if(width>=768) {
       await expect(toggle).toBeHidden();
-      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(5);
+      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(6);
       await expect(page.locator('.desktop-nav [aria-current="page"]')).toHaveText('Новый документ');
     } else await expect(toggle).toBeVisible();
     await page.screenshot({path:testInfo.outputPath('editor-'+width+'.png')});
@@ -481,7 +481,7 @@ test('общий каталог Excel и боковое меню',async ({page},
     const toggle=page.getByRole('button',{name:'Открыть меню'});
     if(width>=768) {
       await expect(toggle).toBeHidden();
-      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(5);
+      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(6);
       continue;
     }
     await expect(toggle).toBeVisible();
@@ -682,4 +682,51 @@ test('удаление клиента из раздела и из чернови
   await expect(page.getByRole('heading',{name:'Клиенты',exact:true})).toBeVisible();
   await expect(page.getByText(first.name,{exact:true})).toHaveCount(0);
   await expect(page.getByText(second.name,{exact:true})).toHaveCount(0);
+});
+
+
+test('забор в мобильном меню и карточка подтверждения', async ({page}) => {
+  const request = {
+    id:'087fed28-85f8-41cf-b8bc-aa2d74988a67',number:'43',submitted:'2026-12-17T09:00:00Z',
+    client_name:'Тестовый клиент',address:'Тестовый адрес',phone:'+7 000 000-00-00',file_name:'Накладная.pdf',
+    collected:null,delivery:null,
+  };
+  await page.route(/\/api\/pickups(?:\/|$)/, async route => {
+    const path = new URL(route.request().url()).pathname;
+    if(path.endsWith('/collect')) {
+      const body=route.request().postDataJSON();
+      expect(body).toEqual({quantity:'2,5',unit:'коробок'});
+      Object.assign(request,{collected:'2026-12-17T09:30:00Z',quantity:'2.500000',unit:'коробок',delivery:'failed'});
+    }
+    await route.fulfill({json:path==='/api/pickups'?[request]:request});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await login(page);
+  const trigger=page.getByRole('button',{name:'Открыть меню'});
+  await trigger.click();
+  const menu=page.locator('#navigation');
+  const current=menu.locator('a[aria-current="page"]');
+  await expect(menu.locator('nav a')).toHaveText(['Новый документ','Забор товара','История','Клиенты','Каталог товаров','Реквизиты ИП']);
+  await expect(current).toHaveText('Новый документ');
+  await expect(current).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(current).toHaveCSS('border-left-color','rgb(181, 67, 31)');
+  await expect(menu.locator('a[href="#pickup"]')).toHaveCSS('border-left-color','rgba(0, 0, 0, 0)');
+  await menu.getByRole('link',{name:'Забор товара'}).click();
+  await expect(page.getByRole('heading',{name:'Забор товара'})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(current).toHaveText('Забор товара');
+  await expect(current).toHaveCSS('outline-style','solid');
+  await expect(menu.locator('a[href="#new"]')).toHaveCSS('border-left-color','rgba(0, 0, 0, 0)');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'№43'}).click();
+  const detail=page.getByRole('dialog',{name:'Заявка №43'});
+  await expect(detail.getByText('+7 000 000-00-00')).toBeVisible();
+  await expect(detail.getByRole('link',{name:'Скачать накладную'})).toHaveAttribute('href','/api/pickups/'+request.id+'/file');
+  await detail.getByRole('button',{name:'Подтвердить забор'}).click();
+  await detail.getByLabel('Фактическое количество').fill('2,5');
+  await detail.getByLabel('Единица измерения').fill('коробок');
+  await detail.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect(detail.getByText('Уведомление не доставлено. Статус «Забрали» сохранён.')).toBeVisible();
 });

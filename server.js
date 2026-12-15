@@ -2,6 +2,7 @@ import express from 'express';
 import worker from './dist/server/index.js';
 import { hasSessionCookie } from './src/auth.js';
 import { databaseBinding, migrateDatabase, openDatabase } from './src/database.js';
+import { mountPickupSite } from './src/pickup.js';
 import { mountTelegram } from './src/telegram.js';
 
 const app=express();
@@ -21,6 +22,7 @@ function getDatabase() {
 }
 
 mountTelegram(app,getDatabase);
+mountPickupSite(app,getDatabase);
 
 app.use(async (incoming,outgoing)=>{
   const protocol=process.env.VERCEL ? 'https' : 'http';

@@ -7,7 +7,7 @@ const isMember = member => ['member', 'administrator', 'creator'].includes(membe
 const isOwnerChat = (chat, from) => chat?.type === 'private' &&
   String(chat.id) === OWNER && String(from?.id) === OWNER;
 
-export function createBot({ telegram, site, username, stats, now = Date.now }) {
+export function createBot({ telegram, site, username, stats, pickup, now = Date.now }) {
   let reset;
   const ignoreUnavailableChat = error => {
     if (![400, 403].includes(error.code)) throw error;
@@ -101,6 +101,7 @@ export function createBot({ telegram, site, username, stats, now = Date.now }) {
   }
 
   async function handle(update) {
+    if (pickup && await pickup.handle(update)) return;
     if (update.callback_query) return callback(update.callback_query);
     const membership = update.my_chat_member;
     if (isGroup(membership?.chat) && isMember(membership.new_chat_member)) {

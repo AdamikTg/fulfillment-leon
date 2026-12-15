@@ -1,0 +1,244 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { Router, json } from 'express';
+import { authenticate, sessionKey } from './auth.js';
+import { databaseBinding, transaction } from './database.js';
+import { OWNER } from '../telegram/command.mjs';
+import { pickupAmount, pickupFileBytes } from '../telegram/pickup-fields.mjs';
+
+const idPattern = /^[1-9]\d{0,14}$/;
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const tokenPattern = /^[A-Za-z0-9_-]{24,64}$/;
+const token = () => randomBytes(24).toString('base64url');
+const hash = value => createHash('sha256').update(value).digest('hex');
+const valid = (value, pattern) => typeof value === 'string' && pattern.test(value);
+const approved = id => id === OWNER || (process.env.PICKUP_INVITER_TELEGRAM_IDS || '').split(',').some(value => value.trim() === id);
+const fail = (res, status, error) => res.status(status).json({ error });
+const fields = 'id,number,submitted,address,phone,file_name,last_message,collected,quantity,unit,delivery';
+const listing = 'id,number,submitted,address,collected,quantity,unit';
+const plain = (value, max) => typeof value === 'string' && value.trim().length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value.trim() : '';
+
+export function mountPickupSite(app, getDatabase) {
+  const router = Router();
+  app.use('/api/pickups', router);
+  router.use(async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    const origin = (process.env.VERCEL ? 'https://' : 'http://') + req.get('host');
+    if (req.method !== 'GET' && req.get('origin') && req.get('origin') !== origin) {
+      return fail(res, 403, 'Запрос отклонён.');
+    }
+    const request = new Request(origin, { headers: { cookie: req.get('cookie') || '' } });
+    req.pickupKey = await sessionKey(request);
+    if (!req.pickupKey) return fail(res, 401, 'Войдите, чтобы продолжить.');
+    req.pickupDb = await getDatabase();
+    const session = await authenticate(request, { ...process.env, DB: databaseBinding(req.pickupDb) });
+    if (!session || session.first) return fail(res, 403, 'Войдите, чтобы продолжить.');
+    next();
+  });
+  router.use(json({ limit: '4kb' }));
+
+  router.get('/', async (req, res) => {
+    const { rows } = await req.pickupDb.query(
+      'SELECT ' + listing + ',client_name,delivery FROM pickups WHERE number IS NOT NULL ORDER BY number DESC');
+    res.json(rows);
+  });
+  router.get('/access', async (req, res) => {
+    const { rows: [grant] } = await req.pickupDb.query(
+      'SELECT telegram_id FROM pickup_staff_sessions WHERE session_key=$1 AND expires>now()', [req.pickupKey]);
+    res.json({ allowed: !!grant && approved(grant.telegram_id) });
+  });
+  router.post('/access', async (req, res) => {
+    if (!valid(req.body?.code, tokenPattern)) return fail(res, 400, 'Введите код из Telegram.');
+    const accepted = await transaction(req.pickupDb, async client => {
+      const { rows: [grant] } = await client.query(
+        'DELETE FROM pickup_access_codes WHERE code_hash=$1 AND expires>now() RETURNING telegram_id', [hash(req.body.code)]);
+      if (!grant || !approved(grant.telegram_id)) return false;
+      await client.query("INSERT INTO pickup_staff_sessions VALUES ($1,$2,now()+interval '8 hours') ON CONFLICT (session_key) DO UPDATE SET telegram_id=excluded.telegram_id,expires=excluded.expires", [req.pickupKey, grant.telegram_id]);
+      return true;
+    });
+    if (!accepted) return fail(res, 403, 'Код истёк или уже использован.');
+    res.json({ allowed: true });
+  });
+  router.post('/invite', async (req, res) => {
+    const { clientId } = req.body ?? {};
+    if (!valid(clientId, uuid)) return fail(res, 400, 'Клиент не выбран.');
+    const name = process.env.PICKUP_BOT_USERNAME;
+    if (!valid(name, /^[A-Za-z0-9_]{5,32}$/)) return fail(res, 503, 'Имя Telegram-бота ещё не настроено.');
+    const secret = token();
+    const result = await transaction(req.pickupDb, async client => {
+      const { rows: [grant] } = await client.query(
+        'SELECT telegram_id FROM pickup_staff_sessions WHERE session_key=$1 AND expires>now()', [req.pickupKey]);
+      if (!grant || !approved(grant.telegram_id)) return 403;
+      const { rowCount } = await client.query('SELECT id FROM clients WHERE id=$1 FOR UPDATE', [clientId]);
+      if (!rowCount) return 404;
+      const linked = await client.query('SELECT 1 FROM pickup_links WHERE client_id=$1', [clientId]);
+      if (linked.rowCount) return 409;
+      await client.query('DELETE FROM pickup_invites WHERE client_id=$1', [clientId]);
+      await client.query("INSERT INTO pickup_invites VALUES ($1,$2,now()+interval '24 hours')", [hash(secret), clientId]);
+      return 201;
+    });
+    if (result !== 201) return fail(res, result, {
+      403: 'Подтвердите право выдачи приглашений через Telegram.',
+      404: 'Клиент уже удалён.',
+      409: 'Telegram клиента уже привязан.',
+    }[result]);
+    res.status(201).json({ url: 'https://t.me/' + name + '?start=p_' + secret });
+  });
+  router.get('/:id/file', async (req, res) => {
+    if (!valid(req.params.id, uuid)) return fail(res, 404, 'Накладная не найдена.');
+    const { rows: [item] } = await req.pickupDb.query(
+      'SELECT file_name,attachment FROM pickups WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
+    if (!item?.attachment) return fail(res, 404, 'Накладная не найдена.');
+    res.attachment(item.file_name).set('Content-Type', 'application/octet-stream')
+      .set('X-Content-Type-Options', 'nosniff').send(item.attachment);
+  });
+  router.get('/:id', async (req, res) => {
+    if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
+    const { rows: [item] } = await req.pickupDb.query(
+      'SELECT ' + fields + ',client_name FROM pickups WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
+    if (!item) return fail(res, 404, 'Заявка не найдена.');
+    res.json(item);
+  });
+  router.post('/:id/collect', async (req, res) => {
+    if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
+    const quantity = pickupAmount(req.body?.quantity);
+    const unit = plain(req.body?.unit, 28);
+    if (!quantity || !unit) return fail(res, 422, 'Введите фактическое количество больше нуля и единицу измерения.');
+    const result = await req.pickupDb.query(
+      "UPDATE pickups SET collected=now(),quantity=$1,unit=$2,delivery='pending' WHERE id=$3 AND number IS NOT NULL AND collected IS NULL RETURNING " + fields,
+      [quantity, unit, req.params.id]);
+    if (!result.rowCount) return fail(res, 409, 'Заявка уже подтверждена или не найдена.');
+    res.json(result.rows[0]);
+  });
+  router.use((_req, res) => fail(res, 404, 'Адрес не найден.'));
+}
+
+export function pickupBotRouter(getDatabase) {
+  const router = Router();
+  router.use(json({ limit: '3900kb' }));
+
+  router.post('/code', async (req, res) => {
+    const { telegramId } = req.body ?? {};
+    if (!valid(telegramId, idPattern) || !approved(telegramId)) return fail(res, 403, 'Нет доступа.');
+    const code = token();
+    await (await getDatabase()).query(
+      "INSERT INTO pickup_access_codes VALUES ($1,$2,now()+interval '5 minutes')", [hash(code), telegramId]);
+    res.json({ code });
+  });
+  router.post('/link', async (req, res) => {
+    const { telegramId, invite } = req.body ?? {};
+    if (!valid(telegramId, idPattern) || !valid(invite, tokenPattern)) return fail(res, 400, 'Неверное приглашение.');
+    const linked = await transaction(await getDatabase(), async client => {
+      const { rows: [found] } = await client.query(
+        'DELETE FROM pickup_invites WHERE token_hash=$1 AND expires>now() RETURNING client_id', [hash(invite)]);
+      if (!found) return false;
+      const { rowCount } = await client.query('INSERT INTO pickup_links VALUES ($1,$2) ON CONFLICT DO NOTHING', [telegramId, found.client_id]);
+      return rowCount === 1;
+    });
+    res.json({ linked });
+  });
+  router.post('/notices/next', async (_req, res) => {
+    const pool = await getDatabase();
+    await pool.query("UPDATE pickups SET delivery='failed' WHERE delivery='sending' AND delivery_at<now()-interval '2 minutes'");
+    const { rows } = await pool.query(
+      "UPDATE pickups SET delivery='sending',delivery_at=now() WHERE id IN (SELECT id FROM pickups WHERE delivery='pending' ORDER BY number LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id,number,telegram_id,quantity,unit");
+    res.json(rows[0] ?? null);
+  });
+  router.post('/notices', async (req, res) => {
+    const { id, delivered } = req.body ?? {};
+    if (!valid(id, uuid) || typeof delivered !== 'boolean') return fail(res, 400, 'Неверный результат уведомления.');
+    await (await getDatabase()).query("UPDATE pickups SET delivery=$1 WHERE id=$2 AND delivery='sending'", [delivered ? 'sent' : 'failed', id]);
+    res.json({ ok: true });
+  });
+
+  router.use(async (req, res, next) => {
+    if (!valid(req.body?.telegramId, idPattern)) return fail(res, 400, 'Неверный Telegram ID.');
+    req.pickupDb = await getDatabase();
+    const { rows: [link] } = await req.pickupDb.query(
+      'SELECT c.id,c.name FROM pickup_links p JOIN clients c ON c.id=p.client_id WHERE p.telegram_id=$1', [req.body.telegramId]);
+    if (!link) return fail(res, 403, 'Приглашение обязательно.');
+    req.pickupClient = link;
+    next();
+  });
+  router.post('/state', async (req, res) => {
+    const { rows: [draft] } = await req.pickupDb.query(
+      'SELECT ' + fields + ' FROM pickups WHERE telegram_id=$1 AND client_id=$2 AND number IS NULL', [req.body.telegramId, req.pickupClient.id]);
+    res.json({ draft: draft ?? null });
+  });
+  router.post('/mine', async (req, res) => {
+    const { telegramId, before = null } = req.body;
+    if (before !== null && !valid(before, idPattern)) return fail(res, 400, 'Неверная страница.');
+    const { rows } = await req.pickupDb.query(
+      'SELECT ' + listing + ' FROM pickups WHERE telegram_id=$1 AND client_id=$2 AND number IS NOT NULL AND ($3::bigint IS NULL OR number<$3) ORDER BY number DESC LIMIT 11',
+      [telegramId, req.pickupClient.id, before]);
+    const orders = rows.slice(0, 10);
+    res.json({ orders, before: rows.length > 10 ? orders.at(-1).number : null });
+  });
+  router.post('/start', async (req, res) => {
+    const { id, name } = req.pickupClient;
+    const person = req.body.telegramId;
+    await transaction(req.pickupDb, async client => {
+      await client.query('DELETE FROM pickups WHERE telegram_id=$1 AND client_id<>$2 AND number IS NULL', [person,id]);
+      await client.query('INSERT INTO pickups (id,client_id,client_name,telegram_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [randomUUID(),id,name,person]);
+    });
+    const { rows: [draft] } = await req.pickupDb.query(
+      'SELECT ' + fields + ' FROM pickups WHERE telegram_id=$1 AND client_id=$2 AND number IS NULL', [person,id]);
+    res.json({ draft: draft ?? null });
+  });
+
+  router.post('/step', async (req, res) => {
+    const { id, telegramId, messageId, stage } = req.body;
+    if (!valid(id, uuid) || !valid(messageId, idPattern)) return fail(res, 400, 'Неверный шаг.');
+    let values;
+    let assignment;
+    let condition;
+    if (stage === 'address' || stage === 'phone') {
+      const value = plain(req.body.value, stage === 'address' ? 350 : 45);
+      if (!value || (stage === 'phone' && (!/^\+?[\d ()-]+$/.test(value) || !/^\d{7,15}$/.test(value.replace(/\D/g, ''))))) {
+        return fail(res, 422, 'Проверьте введённое значение.');
+      }
+      values = [value];
+      assignment = stage === 'address' ? 'address=$5' : 'phone=$5';
+      condition = stage === 'address' ? 'address IS NULL' : 'address IS NOT NULL AND phone IS NULL';
+    } else if (stage === 'file') {
+      const name = plain(req.body.name, 150);
+      const encoded = req.body.data;
+      if (!name || typeof encoded !== 'string' || encoded.length > Math.ceil(pickupFileBytes / 3) * 4 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return fail(res, 422, 'Неверный файл.');
+      const buffer = Buffer.from(encoded, 'base64');
+      if (!buffer.length || buffer.length > pickupFileBytes) return fail(res, 422, 'Файл превышает лимит.');
+      values = [name.replace(/[\\/]/g, '_'), buffer];
+      assignment = 'file_name=$5,attachment=$6';
+      condition = 'phone IS NOT NULL AND attachment IS NULL';
+    } else return fail(res, 400, 'Неверный шаг.');
+
+    await req.pickupDb.query('UPDATE pickups SET ' + assignment + ',last_message=$4 ' +
+      'WHERE id=$1 AND telegram_id=$2 AND client_id=$3 AND number IS NULL AND last_message<$4 AND ' + condition,
+    [id, telegramId, req.pickupClient.id, messageId, ...values]);
+    const { rows: [draft] } = await req.pickupDb.query(
+      'SELECT ' + fields + ' FROM pickups WHERE id=$1 AND telegram_id=$2 AND client_id=$3 AND number IS NULL', [id,telegramId,req.pickupClient.id]);
+    res.json({ draft: draft ?? null });
+  });
+
+  router.post('/edit', async (req, res) => {
+    const { id, telegramId, revision } = req.body;
+    if (!valid(id, uuid) || !valid(revision, idPattern)) return fail(res, 400, 'Неверная заявка.');
+    const { rows: [draft] } = await req.pickupDb.query(
+      'UPDATE pickups SET address=NULL,phone=NULL,file_name=NULL,attachment=NULL WHERE id=$1 AND telegram_id=$2 AND client_id=$3 AND number IS NULL AND last_message=$4 AND attachment IS NOT NULL RETURNING ' + fields,
+      [id,telegramId,req.pickupClient.id,revision]);
+    res.json({ draft: draft ?? null });
+  });
+  router.post('/submit', async (req, res) => {
+    const { id, telegramId, revision } = req.body;
+    if (!valid(id, uuid) || !valid(revision, idPattern)) return fail(res, 400, 'Неверная заявка.');
+    const params = [id,telegramId,req.pickupClient.id,revision];
+    const pool = req.pickupDb;
+    const changed = await pool.query(
+      "UPDATE pickups SET number=nextval('pickup_number'),submitted=now() WHERE id=$1 AND telegram_id=$2 AND client_id=$3 AND number IS NULL AND last_message=$4 AND address IS NOT NULL AND phone IS NOT NULL AND attachment IS NOT NULL RETURNING number", params);
+    const row = changed.rows[0] ?? (await pool.query(
+      'SELECT number FROM pickups WHERE id=$1 AND telegram_id=$2 AND client_id=$3 AND last_message=$4',params)).rows[0];
+    if (!row?.number) return fail(res, 409, 'В заявке не хватает данных.');
+    res.json(row);
+  });
+  router.use((_req, res) => fail(res, 404, 'Адрес не найден.'));
+  return router;
+}
