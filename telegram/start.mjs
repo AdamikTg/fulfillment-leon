@@ -3,6 +3,8 @@ import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createBot } from './bot.mjs';
 import { createPickupBot } from './pickup.mjs';
+import { createOperator } from './operator.mjs';
+import { createChatHistory } from './chat-history.mjs';
 import { pickupFileBytes } from './pickup-fields.mjs';
 
 const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_INTAKE_SECRET: secret, FULFILLMENT_URL, TELEGRAM_STATE_DIR } = process.env;
@@ -56,9 +58,9 @@ async function main() {
   const { username, can_read_all_group_messages: readsAll } = await telegram('getMe');
   if (readsAll) throw new Error('Включите режим конфиденциальности в BotFather.');
   if ((await telegram('getWebhookInfo')).url) throw new Error('Для бота уже настроен вебхук. Требуется переключение на опрос.');
-  async function download(fileId) {
+  async function download(fileId, limit=pickupFileBytes) {
     const file = await telegram('getFile', { file_id: fileId });
-    if (file.file_size > pickupFileBytes) throw Object.assign(new Error('Файл слишком большой'), { code: 413 });
+    if (file.file_size > limit) throw Object.assign(new Error('Файл слишком большой'), { code: 413 });
     if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(file.file_path || '') || file.file_path.split('/').some(part => part === '.' || part === '..')) {
       throw new Error('Telegram не вернул файл');
     }
@@ -70,20 +72,22 @@ async function main() {
     let length = 0;
     for await (const part of response.body) {
       length += part.length;
-      if (length > pickupFileBytes) throw Object.assign(new Error('Файл слишком большой'), { code: 413 });
+      if (length > limit) throw Object.assign(new Error('Файл слишком большой'), { code: 413 });
       parts.push(part);
     }
     return Buffer.concat(parts, length).toString('base64');
   }
   const pickup = createPickupBot({ telegram, site, username, download });
-  const bot = createBot({ telegram, site, username, stats, pickup });
+  const operator=createOperator({telegram,site,username});
+  const history=createChatHistory({telegram,site,download});
+  const bot = createBot({ telegram, site, username, stats, pickup, operator, history });
   console.log('Telegram-бот запущен.');
   let offset;
   for (;;) {
     await pickup.notify().catch(() => console.error('Уведомление о заборе не подтверждено.'));
     try {
       const updates = await telegram('getUpdates', {
-        offset, timeout: 25, allowed_updates: ['message', 'callback_query', 'my_chat_member'],
+        offset, timeout: 25, allowed_updates: ['message', 'callback_query', 'my_chat_member','business_connection','business_message'],
       });
       for (const update of updates) {
         await bot.handle(update);

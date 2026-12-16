@@ -1,5 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
+import { operatorRouter } from './operator.js';
+import { historyRouter } from './chat-history.js';
 import { pickupBotRouter } from './pickup.js';
 import { transaction } from './database.js';
 import { MAX_COMMAND, OWNER, STAFF, parseCommand, parseOrder } from '../telegram/command.mjs';
@@ -20,6 +22,8 @@ export function mountTelegram(app, getDatabase) {
     next();
   });
   router.use('/pickups', pickupBotRouter(getDatabase));
+  router.use('/operator',operatorRouter(getDatabase));
+  router.use('/history',historyRouter(getDatabase));
   router.use(express.json({limit: '24kb'}));
 
   router.get('/status', async (_req, res) => {

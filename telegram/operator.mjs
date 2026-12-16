@@ -1,0 +1,135 @@
+import { OWNER,parseCommand } from './command.mjs';
+import { pickupQuantity,pickupStatuses } from './pickup-fields.mjs';
+
+const labels=['🚚 К забору','📥 К приёмке','🛠 В работе','📦 К отгрузке','✅ Завершённые'];
+const steps=['🚚 Подтвердить забор','📥 Принять на склад','🛠 Отметить работы','📦 Подтвердить отгрузку'];
+const prompts=[
+  'Ответьте количеством и единицей измерения. Пример: 20 коробок.',
+  'Ответьте количеством в той же единице, что при заборе. Причину расхождения можно добавить через «;». Пример: 18; Две коробки не поступили.',
+  'Ответьте в одну строку, какие работы выполнили.',
+  'Ответьте, куда отправили товар. Если есть трек-номер, добавьте его через «;».',
+];
+const key=(text,action)=>({text,callback_data:'work:'+action});
+const rootKeys=[[key('📋 Заявки','orders'),key('👤 Пригласить клиента','invite')]];
+const privateUser = (chat,from)=>chat?.type==='private' && chat.id===from?.id && !from.is_bot;
+
+export function createOperator({telegram,site,username}) {
+  const waiting=new Map();
+  const api=(path,senderId,body={})=>site('/operator'+path,{...body,senderId});
+  const send=(chat,text,buttons,force)=>telegram('sendMessage',{
+    chat_id:chat,text,...(force?{reply_markup:{force_reply:true,selective:true}}:buttons?{reply_markup:{inline_keyboard:buttons}}:{}),
+  });
+
+  async function ask(id,state,text) {
+    const prompt=await send(id,text,null,true);
+    waiting.set(id,{...state,message:prompt?.message_id,expires:Date.now()+900_000});
+  }
+  async function show(id,order) {
+    const text=['📦 Заявка №'+order.number,order.client_name,'Статус: '+pickupStatuses[order.stage],
+      order.address?'Место забора: '+order.address:'',
+      order.collected?'Забрали '+pickupQuantity(order.quantity)+' '+order.unit: '',
+    ].filter(Boolean).join('\n');
+    return send(id,text,[...(steps[order.stage]?[[key(steps[order.stage],'step:'+order.stage+':'+order.id)]]:[]),...rootKeys]);
+  }
+  async function flow(id,action,arg,more) {
+    if (action==='grant') {
+      const {invite}=await api('/grant',id);
+      return send(id,'🔐 Передайте одноразовую ссылку только @LeonPacha01. Доступ откроется после вашего подтверждения.\nhttps://t.me/'+username+'?start=w_'+invite);
+    }
+    if (action==='approve' || action==='reject') {
+      await api('/confirm',id,{candidate:arg,accept:action==='approve'});
+      return send(id,action==='approve'?'✅ Доступ подтверждён. Сотрудник может открыть /admin.':'Запрос отклонён.');
+    }
+    if (action==='revoke') return send(id,'Отозвать рабочий доступ сотрудника?',[[key('Отозвать','revoke_yes'),key('Отмена','menu')]]);
+    if (action==='revoke_yes') {
+      await api('/revoke',id);
+      return send(id,'Рабочий доступ отозван.');
+    }
+    if (action==='menu') return send(id,'🧰 Рабочая админка',rootKeys);
+    if (action==='orders') return send(id,'📋 Заявки по этапам',labels.map((label,i)=>[key(label,'list:'+i)]));
+    if (action==='list') {
+      const {orders,before}=await api('/list',id,{stage:Number(arg),before:more||null});
+      const links=orders.map(o=>[key('№'+o.number+' · '+o.client_name.slice(0,40),'open:'+o.id)]);
+      if (before) links.push([key('➡️ Следующие','list:'+arg+':'+before)]);
+      return send(id,labels[arg]+'\n'+(orders.length?'Выберите заявку.':'Заявок на этом этапе нет.'),[...links,...rootKeys]);
+    }
+    if (action==='open') return show(id,(await api('/detail',id,{id:arg})).order);
+    if (action==='step') {
+      const {order}=await api('/detail',id,{id:more});
+      if (String(order.stage)!==arg || !steps[order.stage]) return show(id,order);
+      return ask(id,{action:'step',order},steps[order.stage]+'\n'+prompts[order.stage]);
+    }
+    if (action==='invite') return ask(id,{action:'client'},'👤 Ответьте названием клиента или его ИНН.');
+    if (action==='link') {
+      const {url}=await api('/invite',id,{clientId:arg});
+      return send(id,'🔗 Одноразовая ссылка клиента, действует 24 часа:\n'+url,rootKeys);
+    }
+    return send(id,'Откройте /admin и повторите действие.');
+  }
+  async function reply(id,state,text) {
+    if (state.action==='client') {
+      const {clients,more}=await api('/clients',id,{query:text});
+      waiting.delete(id);
+      return send(id,clients.length ? '👤 Выберите клиента.'+(more?' Уточните название или ИНН, если нужного клиента нет в списке.':'') :
+        'Клиенты с таким названием или ИНН не найдены.',[
+          ...clients.map(c=>[key(c.name.slice(0,38)+(c.inn?' · '+c.inn:''),'link:'+c.id)]),...rootKeys,
+        ]);
+    }
+    const {order}=state, stage=order.stage+1;
+    const [main,...extra]=text.split(';').map(part=>part.trim());
+    const amount=/^(\d+(?:[.,]\d+)?)\s+(.+)$/u.exec(text);
+    const data=stage===1 ? {quantity:amount?.[1],unit:amount?.[2]} :
+      stage===2 ? {quantity:main,reason:extra.join('; ')} :
+      stage===3 ? {work:text} : {destination:main,tracking:extra.join('; ')};
+    try {
+      await api('/'+order.id+(stage===1?'/collect':'/stage'),id,{...data,stage});
+    } catch (error) {
+      if (error.code===422) return ask(id,state,'Проверьте данные.\n'+prompts[order.stage]);
+      if (error.code!==409) throw error;
+    }
+    waiting.delete(id);
+    return show(id,(await api('/detail',id,{id:order.id})).order);
+  }
+
+  return async function handle(update) {
+    const query=update.callback_query;
+    const message=query?.message ?? update.message;
+    const from=query?.from ?? message?.from;
+    const id=String(from?.id);
+    const action=query?.data?.startsWith('work:')?query.data.split(':').slice(1):null;
+    const command=query?null:parseCommand(message?.text,username);
+    const invite=command?.name==='start' && command.args.startsWith('w_') ? command.args.slice(2) : null;
+    const state=waiting.get(id);
+    const text=message?.text?.trim();
+    const isReply=!query && state && state.expires>Date.now() && text && state.message &&
+      message.reply_to_message?.message_id===state.message;
+    if (!action && !invite && !isReply && !(command?.name==='admin' && id!==OWNER)) return false;
+    if (!privateUser(message?.chat,from)) {
+      if (action) await telegram('answerCallbackQuery',{callback_query_id:query.id,text:'Откройте личный чат с ботом.'});
+      return Boolean(action||invite);
+    }
+    if (action) await telegram('answerCallbackQuery',{callback_query_id:query.id}).catch(()=>{});
+    try {
+      if (invite) {
+        await api('/claim',id,{username:from.username,invite});
+        await send(OWNER,'🔐 @'+from.username+' запросил рабочий доступ. Telegram ID: '+id+'. Подтвердить аккаунт?',
+          [[key('✅ Да','approve:'+id),key('Нет','reject:'+id)]]);
+        await send(id,'Запрос передан владельцу. После подтверждения откройте /admin.');
+        return true;
+      }
+      const {allowed}=await api('/access',id);
+      if (!allowed) {
+        if (!action && !isReply) return false;
+        waiting.delete(id);
+        await send(id,'Рабочий доступ недоступен.');
+      } else if (action) await flow(id,...action);
+      else if (isReply) await reply(id,state,text);
+      else await flow(id,'menu');
+    } catch(error) {
+      await send(id,error.code===403?'Рабочий доступ недоступен или ссылка недействительна.':
+        error.code===404?'Запись не найдена или подтверждение устарело.':
+        error.code===409?'Действие уже выполнено. Обновите список через /admin.':'Не удалось выполнить действие. Повторите позже.');
+    }
+    return true;
+  };
+}

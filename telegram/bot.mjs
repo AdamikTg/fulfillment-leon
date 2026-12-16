@@ -7,7 +7,7 @@ const isMember = member => ['member', 'administrator', 'creator'].includes(membe
 const isOwnerChat = (chat, from) => chat?.type === 'private' &&
   String(chat.id) === OWNER && String(from?.id) === OWNER;
 
-export function createBot({ telegram, site, username, stats, pickup, now = Date.now }) {
+export function createBot({ telegram, site, username, stats, pickup, operator, history, now = Date.now }) {
   let reset;
   const ignoreUnavailableChat = error => {
     if (![400, 403].includes(error.code)) throw error;
@@ -24,18 +24,21 @@ export function createBot({ telegram, site, username, stats, pickup, now = Date.
   const welcome = (chat, joined = false) => send(chat, joined ?
     greeting + '\n\n' + HELP :
     greeting + '\n\nЕсли нужна инструкция, нажмите кнопку ниже.',
-  [[button('Инструкция', 'instructions')]]);
+  [[button('📖 Инструкция', 'instructions')]]);
 
   async function admin(chat) {
     const state = await site('/status').catch(() => null);
     await send(chat, [
-      'Управление ботом',
+      '⚙️ Управление ботом',
       state ? 'Группа: ' + (state.chat_id ? (state.title || 'Без названия') + ' (' + state.chat_id + ')' : 'не привязана') :
         'Группа: статус недоступен.',
       'Принято сегодня: ' + (state?.accepted ?? 'нет связи с сайтом'),
       'Ошибок сегодня: ' + await stats.read(),
     ].join('\n'), [
-      [button('Проверить связь', 'check'), button('Обновить статус', 'refresh')],
+      [button('🔗 Проверить связь', 'check'), button('🔄 Обновить статус', 'refresh')],
+      ...(operator?[[button('🧰 Рабочая админка','work:menu')],
+        [button('🔐 Доступ Леону','work:grant'),button('Отозвать доступ','work:revoke')]]:[]),
+      ...(history?[[button('📥 Подключённые чаты','hist:menu:'+OWNER)]]:[]),
       ...(state?.chat_id ? [[button('Сбросить привязку', 'reset')]] : []),
     ]);
   }
@@ -101,6 +104,8 @@ export function createBot({ telegram, site, username, stats, pickup, now = Date.
   }
 
   async function handle(update) {
+    if (history && await history(update)) return;
+    if (operator && await operator(update)) return;
     if (pickup && await pickup.handle(update)) return;
     if (update.callback_query) return callback(update.callback_query);
     const membership = update.my_chat_member;

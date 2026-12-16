@@ -5,22 +5,22 @@ import { databaseBinding, transaction } from './database.js';
 import { OWNER } from '../telegram/command.mjs';
 import { pickupAmount, pickupFileBytes } from '../telegram/pickup-fields.mjs';
 
-const idPattern = /^[1-9]\d{0,14}$/;
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+export const idPattern = /^[1-9]\d{0,14}$/;
+export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const tokenPattern = /^[A-Za-z0-9_-]{24,64}$/;
-const token = () => randomBytes(24).toString('base64url');
-const hash = value => createHash('sha256').update(value).digest('hex');
-const valid = (value, pattern) => typeof value === 'string' && pattern.test(value);
+export const token = () => randomBytes(24).toString('base64url');
+export const hash = value => createHash('sha256').update(value).digest('hex');
+export const valid = (value, pattern) => typeof value === 'string' && pattern.test(value);
 const approved = id => id === OWNER || (process.env.PICKUP_INVITER_TELEGRAM_IDS || '').split(',').some(value => value.trim() === id);
 const fail = (res, status, error) => res.status(status).json({ error });
 const fields = 'id,number,submitted,address,phone,file_name,last_message,collected,quantity,unit,delivery';
 const listing = 'id,number,submitted,address,collected,quantity,unit';
-const latestStage = "COALESCE((SELECT max(stage) FROM pickup_stages WHERE pickup_id=p.id),CASE WHEN p.collected IS NULL THEN 0 ELSE 1 END) AS stage";
-const stageHistory = `COALESCE((SELECT jsonb_agg(jsonb_build_object('stage',stage,'confirmed',confirmed,'data',data,'delivery',delivery)
+export const latestStage = "COALESCE((SELECT max(stage) FROM pickup_stages WHERE pickup_id=p.id),CASE WHEN p.collected IS NULL THEN 0 ELSE 1 END) AS stage";
+export const stageHistory = `COALESCE((SELECT jsonb_agg(jsonb_build_object('stage',stage,'confirmed',confirmed,'data',data,'delivery',delivery)
   ORDER BY stage) FROM pickup_stages WHERE pickup_id=p.id),'[]'::jsonb) AS stages`;
 
 const validPhone = value => /^\+?[\d ()-]+$/.test(value) && /^\d{7,15}$/.test(value.replace(/\D/g, ''));
-const plain = (value, max) => typeof value === 'string' && value.trim().length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value.trim() : '';
+export const plain = (value, max) => typeof value === 'string' && value.trim().length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value.trim() : '';
 
 export function mountPickupSite(app, getDatabase) {
   const router = Router();
@@ -147,7 +147,12 @@ export function mountPickupSite(app, getDatabase) {
     if (!item) return fail(res, 404, 'Заявка не найдена.');
     res.json(item);
   });
-  router.post('/:id/collect', async (req, res) => {
+  router.post('/:id/collect', collectPickup);
+  router.post('/:id/stage', advancePickup);
+  router.use((_req, res) => fail(res, 404, 'Адрес не найден.'));
+}
+
+export async function collectPickup(req, res) {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
     const quantity = pickupAmount(req.body?.quantity);
     const unit = plain(req.body?.unit, 28);
@@ -157,8 +162,9 @@ export function mountPickupSite(app, getDatabase) {
       [quantity, unit, req.params.id]);
     if (!result.rowCount) return fail(res, 409, 'Заявка уже подтверждена или не найдена.');
     res.json(result.rows[0]);
-  });
-  router.post('/:id/stage', async (req, res) => {
+}
+
+export async function advancePickup(req, res) {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
     const { stage, quantity, reason, work, destination, tracking } = req.body ?? {};
     let data;
@@ -188,8 +194,6 @@ export function mountPickupSite(app, getDatabase) {
     if (saved === 404) return fail(res, 404, 'Заявка не найдена.');
     if (saved === 409) return fail(res, 409, 'Этап уже изменился. Откройте заявку заново.');
     res.json({ ok: true });
-  });
-  router.use((_req, res) => fail(res, 404, 'Адрес не найден.'));
 }
 
 export function pickupBotRouter(getDatabase) {

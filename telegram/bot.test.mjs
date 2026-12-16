@@ -75,7 +75,7 @@ test('группа, роли, подтверждение после записи
     await bot.handle(message(context, STAFF, '/start@testbot'));
     assert.match(calls.at(-1)[1].text, /Если нужна инструкция/);
     const instructions = calls.at(-1)[1].reply_markup.inline_keyboard[0][0];
-    assert.equal(instructions.text, 'Инструкция');
+    assert.equal(instructions.text, '📖 Инструкция');
     await bot.handle(click(STAFF, instructions.callback_data, { chat: context }));
     assert.match(calls.at(-1)[1].text, /^Инструкция[\s\S]+20,50/);
   }

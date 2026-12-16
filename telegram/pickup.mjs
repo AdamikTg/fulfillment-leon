@@ -30,11 +30,11 @@ export function createPickupBot({ telegram, site, username, download }) {
     if (stage === 'phone') return send(chat, 'Укажите контактный номер телефона для забора.');
     if (stage === 'file') return send(chat, 'Пришлите фото или файл накладной размером до 2,5 МБ.');
     return send(chat, [
-      'Проверьте заявку', 'Место забора: ' + draft.address,
+      '📦 Проверьте заявку', 'Место забора: ' + draft.address,
       'Контактный номер: ' + draft.phone, 'Накладная: ' + draft.file_name,
     ].join('\n'), [[
-      { text: 'Отправить', callback_data: 'pickup:send:' + draft.id + ':' + draft.last_message },
-      { text: 'Исправить', callback_data: 'pickup:edit:' + draft.id + ':' + draft.last_message },
+      { text: '✅ Отправить', callback_data: 'pickup:send:' + draft.id + ':' + draft.last_message },
+      { text: '✏️ Исправить', callback_data: 'pickup:edit:' + draft.id + ':' + draft.last_message },
     ]]);
   }
 
@@ -54,7 +54,7 @@ export function createPickupBot({ telegram, site, username, download }) {
           (currentStage(row) === 1 ? ' · ' + compactQty(row.quantity) + ' ' + row.unit : ''));
         const keys = before ? [[{ text: 'Следующие заявки', callback_data: 'pickup:mine:' + before }]] : [];
         keys.push(...orders.map(row => [{text:'Открыть №'+row.number,callback_data:'pickup:detail:'+row.id}]),...menu);
-        return send(chat, lines.length ? 'Мои заявки\n\n' + lines.join('\n') : 'У вас пока нет заявок.', keys);
+        return send(chat, lines.length ? '📋 Мои заявки\n\n' + lines.join('\n') : 'У вас пока нет заявок.', keys);
       }
       case 'detail': {
         const { order } = await api('/detail',{telegramId,id});

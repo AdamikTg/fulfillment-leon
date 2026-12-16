@@ -127,4 +127,31 @@ CREATE TABLE IF NOT EXISTS pickup_stages (
   PRIMARY KEY (pickup_id,stage)
 );
 CREATE INDEX IF NOT EXISTS pickup_stages_pending_notice ON pickup_stages (confirmed) WHERE delivery='pending';
+CREATE TABLE IF NOT EXISTS pickup_operator (
+  singleton BOOLEAN PRIMARY KEY DEFAULT true CHECK (singleton),
+  telegram_id BIGINT,
+  candidate BIGINT,
+  invite_hash TEXT,
+  expires TIMESTAMPTZ
+);
+INSERT INTO pickup_operator DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS pickup_history_chats (
+  chat_id BIGINT PRIMARY KEY,
+  connection_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  consent TEXT NOT NULL CHECK (consent IN ('asked','select','verify','no','ready')),
+  client_id TEXT REFERENCES clients(id) ON DELETE CASCADE,
+  gap BOOLEAN NOT NULL DEFAULT false
+);
+
+ALTER TABLE pickup_history_chats ADD COLUMN IF NOT EXISTS display_name TEXT;
+
+CREATE TABLE IF NOT EXISTS pickup_history_evidence (
+  chat_id BIGINT NOT NULL REFERENCES pickup_history_chats(chat_id) ON DELETE CASCADE,
+  message_id BIGINT NOT NULL,
+  entries JSONB NOT NULL,
+  PRIMARY KEY (chat_id,message_id)
+);
+
 CREATE INDEX IF NOT EXISTS pickups_pending_notice ON pickups (number) WHERE delivery='pending';
