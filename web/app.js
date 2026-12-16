@@ -162,15 +162,16 @@ function renderAuth(mode='login',token='') {
         }
         sessionActive=true;
         if(result.first) renderAuth('first');
-        else await openDesk();
+        else await openDesk(result.role);
       } catch(problem) {displayError(error,msg(problem));}
     });
   };
 }
 
-async function openDesk() {
+async function openDesk(role) {
   loginFlow='';
   desk=await api('/api/workspace');
+  desk.canManagePickups=role==='management';
   draft=newDraft();
   draft.number=desk.numbers.invoice;
   dirty=false;
@@ -180,7 +181,7 @@ async function openDesk() {
   openPage(target);
 }
 const catalog=createCatalog({api,dialog,openDialog,escape,field,button,displayError,msg,showNotice});
-const pickups=createPickupView({api,dialog,openDialog,escape,field,button,displayError,msg,loading});
+const pickups=createPickupView({api,dialog,openDialog,escape,field,button,displayError,msg,loading,showNotice,getClients:()=>desk.clients});
 
 function openPage(target) {
   page=Object.hasOwn(routes,target)?target:'new';
@@ -200,7 +201,7 @@ function openPage(target) {
   };
   app.querySelectorAll('[data-logout]').forEach(button=>button.onclick=requestLogout);
   if(page==='new') renderEditor();
-  if(page==='pickup') pickups.render(document.querySelector('#view'));
+  if(page==='pickup') pickups.render(document.querySelector('#view'),desk.canManagePickups);
   if(page==='history') renderHistory();
   if(page==='clients') renderClients();
   if(page==='catalog') catalog.render(document.querySelector('#view'));
@@ -745,7 +746,7 @@ if(typeof __GITHUB_PAGES__!=='undefined' && __GITHUB_PAGES__) {
       history.replaceState(null,'','/'+location.hash);
       if(!roleLogin) renderAuth('reset',resetToken);
       else renderAuth();
-    } else if(session.signedIn && !session.first) await openDesk();
+    } else if(session.signedIn && !session.first) await openDesk(session.role);
     else renderAuth(session.first?'first':'login');
   } catch(problem) {
     renderAuth();

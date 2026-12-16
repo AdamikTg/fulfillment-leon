@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS pickups (
   id UUID PRIMARY KEY,
   client_id TEXT NOT NULL,
   client_name TEXT NOT NULL,
-  telegram_id BIGINT NOT NULL,
+  telegram_id BIGINT,
   number BIGINT UNIQUE,
   submitted TIMESTAMPTZ,
   address TEXT,
@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS pickups (
   delivery TEXT CHECK (delivery IN ('pending','sending','sent','failed')),
   delivery_at TIMESTAMPTZ
 );
+ALTER TABLE pickups ALTER COLUMN telegram_id DROP NOT NULL;
 ALTER TABLE pickups ADD COLUMN IF NOT EXISTS price NUMERIC(14,2) CHECK (price >= 0);
 
 CREATE UNIQUE INDEX IF NOT EXISTS pickup_open_draft ON pickups (telegram_id) WHERE number IS NULL;

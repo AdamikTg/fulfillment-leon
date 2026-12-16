@@ -311,7 +311,7 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 .pickup-details dt {font-weight:600}
 .pickup-details dd {margin:0;overflow-wrap:anywhere}
 .pickup-list td {overflow-wrap:anywhere}
-#pickup-collect,#pickup-price {display:grid;gap:12px}
+#pickup-collect,#pickup-price,#pickup-create-form {display:grid;gap:12px}
 #pickup-collect[hidden],#pickup-price[hidden] {display:none}
 @media(min-width:768px) and (max-width:880px) {
   .topbar {padding-inline:13px;gap:6px}

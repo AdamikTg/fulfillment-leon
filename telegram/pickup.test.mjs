@@ -146,6 +146,34 @@ test('забор от приглашения до уведомления с Post
     await click(first,pageLink.callback_data);
     assert.equal((last().text.match(/№/g) || []).length,2);
     assert.ok(last().text.includes(received.match(/№\d+/)[0]));
+    const manualClient = randomUUID();
+    await pool.query("INSERT INTO clients (id,name,inn,data) VALUES ($1,'Учебный клиент без Telegram','','{}')",[manualClient]);
+    async function roleSite(role, envName) {
+      const session = randomBytes(32).toString('hex');
+      const hash = process.env[envName] = await makeHash(randomBytes(24).toString('hex'));
+      await pool.query('INSERT INTO sessions (token,auth_version,expires,role) VALUES ($1,$2,$3,$4)',[
+        await digest(session),await digest('role:'+role+':'+hash),Math.floor(Date.now()/1000)+3600,role,
+      ]);
+      return (path, body) => fetchSite('/api/pickups',path,{cookie:'reestr_session='+session},body);
+    }
+    const staff = await roleSite('staff','STAFF_PASSWORD_HASH');
+    const management = await roleSite('management','MANAGEMENT_PASSWORD_HASH');
+    const order = {id:randomUUID(),clientId:manualClient,address:'Учебный адрес',phone:'+70000000000'};
+    await json(staff('/',{...order,role:'management'}),403);
+    await json(management('/',{...order,phone:'123'}),422);
+    const manual = await json(management('/',order),201);
+    assert.deepEqual(await json(management('/',order)),manual);
+    assert.equal((await json(staff('/'+manual.id))).file_name,null);
+    assert.equal((await json(staff('/'+manual.id+'/collect',{quantity:'3',unit:'шт.'}))).delivery,null);
+    const linked = await json(management('/',{...order,id:randomUUID(),clientId:aliceId,
+      file:{name:'Накладная.pdf',data:notice.toString('base64')},
+    }),201);
+    const linkedFile = await staff('/'+linked.id+'/file');
+    assert.deepEqual(Buffer.from(await linkedFile.arrayBuffer()),notice);
+    assert.equal((await json(staff('/'+linked.id+'/collect',{quantity:'2',unit:'коробки'}))).delivery,'pending');
+    await bot.notify();
+    assert.equal(last().chat_id,first);
+    assert.match(last().text,/забрали 2 коробки/);
     assert.equal((await pool.query('SELECT id FROM documents')).rowCount,0);
   } finally {
     await new Promise(resolve => server ? server.close(resolve) : resolve());

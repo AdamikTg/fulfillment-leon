@@ -15,6 +15,7 @@ const approved = id => id === OWNER || (process.env.PICKUP_INVITER_TELEGRAM_IDS 
 const fail = (res, status, error) => res.status(status).json({ error });
 const fields = 'id,number,submitted,address,phone,file_name,last_message,collected,quantity,unit,delivery';
 const listing = 'id,number,submitted,address,collected,quantity,unit';
+const validPhone = value => /^\+?[\d ()-]+$/.test(value) && /^\d{7,15}$/.test(value.replace(/\D/g, ''));
 const plain = (value, max) => typeof value === 'string' && value.trim().length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value.trim() : '';
 
 export function mountPickupSite(app, getDatabase) {
@@ -32,8 +33,41 @@ export function mountPickupSite(app, getDatabase) {
     req.pickupDb = await getDatabase();
     const session = await authenticate(request, { ...process.env, DB: databaseBinding(req.pickupDb) });
     if (!session || session.first) return fail(res, 403, 'Войдите, чтобы продолжить.');
-    req.canSetPrice = session.role === 'management';
+    req.canManagePickup = session.role === 'management';
     next();
+  });
+  router.post('/', (req, res, next) => {
+    if (!req.canManagePickup) return fail(res, 403, 'Создавать заявки может только руководство.');
+    next();
+  }, json({ limit: '3900kb' }), async (req, res) => {
+    const { id, clientId, file } = req.body ?? {};
+    if (!valid(id, uuid) || !valid(clientId, uuid)) return fail(res, 422, 'Выберите клиента.');
+    const address = plain(req.body.address, 350);
+    const phone = plain(req.body.phone, 45);
+    if (!address) return fail(res, 422, 'Укажите место забора.');
+    if (!validPhone(phone)) return fail(res, 422, 'Проверьте контактный номер.');
+    let fileName = null;
+    let attachment = null;
+    if (file != null) {
+      fileName = plain(file.name, 150).replace(/[\\/]/g, '_');
+      if (!fileName || typeof file.data !== 'string' || file.data.length > Math.ceil(pickupFileBytes / 3) * 4 ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(file.data)) return fail(res, 422, 'Проверьте накладную. Максимальный размер файла — 2,5 МБ.');
+      attachment = Buffer.from(file.data, 'base64');
+      if (!attachment.length || attachment.length > pickupFileBytes) return fail(res, 422, 'Проверьте накладную. Максимальный размер файла — 2,5 МБ.');
+    }
+    const params = [id, clientId, address, phone, fileName, attachment];
+    const { rows: [created] } = await req.pickupDb.query(`
+      INSERT INTO pickups (id,client_id,client_name,telegram_id,number,submitted,address,phone,file_name,attachment)
+      SELECT $1,c.id,c.name,p.telegram_id,nextval('pickup_number'),now(),$3,$4,$5,$6
+      FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id WHERE c.id=$2
+      ON CONFLICT (id) DO NOTHING RETURNING id,number`, params);
+    if (created) return res.status(201).json(created);
+    const { rows: [previous] } = await req.pickupDb.query(`
+      SELECT id,number FROM pickups WHERE id=$1 AND client_id=$2 AND address=$3 AND phone=$4
+      AND file_name IS NOT DISTINCT FROM $5 AND attachment IS NOT DISTINCT FROM $6
+      AND last_message=0 AND number IS NOT NULL`, params);
+    if (!previous) return fail(res, 409, 'Не удалось создать заявку. Проверьте карточку клиента и откройте форму заново.');
+    res.json(previous);
   });
   router.use(json({ limit: '4kb' }));
 
@@ -97,10 +131,10 @@ export function mountPickupSite(app, getDatabase) {
     const { rows: [item] } = await req.pickupDb.query(
       'SELECT ' + fields + ',client_name,price FROM pickups WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
     if (!item) return fail(res, 404, 'Заявка не найдена.');
-    res.json({ ...item, canSetPrice: req.canSetPrice });
+    res.json({ ...item, canSetPrice: req.canManagePickup });
   });
   router.post('/:id/price', async (req, res) => {
-    if (!req.canSetPrice) return fail(res, 403, 'Выставлять цену может только руководство.');
+    if (!req.canManagePickup) return fail(res, 403, 'Выставлять цену может только руководство.');
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
     const price = typeof req.body?.price === 'string' ? req.body.price.trim().replace(',', '.') : '';
     if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(price)) return fail(res, 422, 'Введите цену в рублях с точностью до двух знаков.');
@@ -115,7 +149,7 @@ export function mountPickupSite(app, getDatabase) {
     const unit = plain(req.body?.unit, 28);
     if (!quantity || !unit) return fail(res, 422, 'Введите фактическое количество больше нуля и единицу измерения.');
     const result = await req.pickupDb.query(
-      "UPDATE pickups SET collected=now(),quantity=$1,unit=$2,delivery='pending' WHERE id=$3 AND number IS NOT NULL AND collected IS NULL RETURNING " + fields,
+      "UPDATE pickups SET collected=now(),quantity=$1,unit=$2,delivery=CASE WHEN telegram_id IS NOT NULL THEN 'pending' END WHERE id=$3 AND number IS NOT NULL AND collected IS NULL RETURNING " + fields,
       [quantity, unit, req.params.id]);
     if (!result.rowCount) return fail(res, 409, 'Заявка уже подтверждена или не найдена.');
     res.json(result.rows[0]);
@@ -204,7 +238,7 @@ export function pickupBotRouter(getDatabase) {
     let condition;
     if (stage === 'address' || stage === 'phone') {
       const value = plain(req.body.value, stage === 'address' ? 350 : 45);
-      if (!value || (stage === 'phone' && (!/^\+?[\d ()-]+$/.test(value) || !/^\d{7,15}$/.test(value.replace(/\D/g, ''))))) {
+      if (!value || (stage === 'phone' && !validPhone(value))) {
         return fail(res, 422, 'Проверьте введённое значение.');
       }
       values = [value];
