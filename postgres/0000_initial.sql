@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires BIGINT NOT NULL
 );
 
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'staff' CHECK (role IN ('staff','management'));
+
 CREATE TABLE IF NOT EXISTS attempts (
   key TEXT PRIMARY KEY,
   count INTEGER NOT NULL,
@@ -110,6 +112,8 @@ CREATE TABLE IF NOT EXISTS pickups (
   delivery TEXT CHECK (delivery IN ('pending','sending','sent','failed')),
   delivery_at TIMESTAMPTZ
 );
+ALTER TABLE pickups ADD COLUMN IF NOT EXISTS price NUMERIC(14,2) CHECK (price >= 0);
+
 CREATE UNIQUE INDEX IF NOT EXISTS pickup_open_draft ON pickups (telegram_id) WHERE number IS NULL;
 CREATE INDEX IF NOT EXISTS pickups_customer_history ON pickups (telegram_id, number DESC);
 CREATE INDEX IF NOT EXISTS pickups_pending_notice ON pickups (number) WHERE delivery='pending';

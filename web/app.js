@@ -40,6 +40,7 @@ let timer;
 let sessionActive=false;
 let historyRows=[];
 let loginFlow='';
+let roleLogin=false;
 
 function showNotice(message) {
   notice.textContent=message;
@@ -125,28 +126,28 @@ async function loading(control,label,callback) {
 function renderAuth(mode='login',token='') {
   loginFlow=mode;
   document.title='Фулфилмент — вход';
-  const password=field('password',mode==='first'||mode==='reset'?'Новый пароль':'Пароль','',{type:'password',max:128,required:true,autocomplete:mode==='login'?'current-password':'new-password'});
+  const password=field('password',mode==='first'||mode==='reset'?'Новый пароль':'Пароль','',{type:'password',max:128,required:true,autocomplete:roleLogin?'off':mode==='login'?'current-password':'new-password'});
   const current=field('current','Временный пароль','',{type:'password',max:128,required:true,autocomplete:'current-password'});
   const email=field('email','Почта восстановления','',{type:'email',max:254,required:true,autocomplete:'email'});
   const content={
-    login:['',password,'Войти','Забыли пароль?'],
+    login:['',password,'Войти',roleLogin?null:'Забыли пароль?'],
     first:['<h2>Смените временный пароль</h2><p class="muted">Введите новый пароль от 12 символов.</p>',current+password,'Сменить пароль','Выйти'],
     recover:['<h2>Восстановление пароля</h2>',email,'Отправить ссылку','Вернуться ко входу'],
     reset:['<h2>Новый пароль</h2><p class="muted">Введите пароль от 12 символов.</p>',password,'Сохранить пароль','Вернуться ко входу'],
   }[mode];
   app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Вход в Фулфилмент"><h1><span class="brand">'+brand+'</span></h1>'+
     content[0]+'<form id="auth-form">'+content[1]+'<p class="error" role="status" id="auth-error" hidden></p>'+
-    button(content[2],{type:'submit',className:'primary'})+'</form>'+button(content[3],{id:'auth-back',className:'flat'})+'</section></main>';
+    button(content[2],{type:'submit',className:'primary'})+'</form>'+(content[3]?button(content[3],{id:'auth-back',className:'flat'}):'')+'</section></main>';
   const form=document.querySelector('#auth-form');
   const error=document.querySelector('#auth-error');
-  document.querySelector('#auth-back').onclick=async()=>{
+  document.querySelector('#auth-back')?.addEventListener('click',async()=>{
     if(mode==='first') {
       try {await api('/api/logout','POST');}
       catch(problem) {displayError(error,msg(problem));return;}
       sessionActive=false;
     }
     renderAuth(mode==='login'?'recover':'login');
-  };
+  });
   form.onsubmit=event=>{
     event.preventDefault();
     loading(event.submitter,'Подождите…',async()=>{
@@ -735,14 +736,16 @@ const resetToken=new URL(location.href).searchParams.get('reset');
 if(typeof __GITHUB_PAGES__!=='undefined' && __GITHUB_PAGES__) {
   app.innerHTML='<main id="main" class="auth-shell"><section class="auth" aria-label="Фулфилмент"><div class="brand">'+brand+'</div>'+
     '<h1>Счета и акты</h1><p class="muted">Вход, выпуск документов и общая история станут доступны после подключения сервера.</p></section></main>';
-} else if(resetToken) {
-  history.replaceState(null,'','/'+location.hash);
-  renderAuth('reset',resetToken);
 } else {
   try {
     const session=await api('/api/session');
     sessionActive=session.signedIn;
-    if(session.signedIn && !session.first) await openDesk();
+    roleLogin=Boolean(session.roleLogin);
+    if(resetToken) {
+      history.replaceState(null,'','/'+location.hash);
+      if(!roleLogin) renderAuth('reset',resetToken);
+      else renderAuth();
+    } else if(session.signedIn && !session.first) await openDesk();
     else renderAuth(session.first?'first':'login');
   } catch(problem) {
     renderAuth();

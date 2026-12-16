@@ -8,10 +8,10 @@
     "test:telegram": "node --test telegram/*.test.mjs",
     "start:telegram": "node telegram/start.mjs",
     "build": "node scripts/build.mjs",
-    "dev": "node scripts/local.mjs",
+    "dev": "node --env-file-if-exists=.env.local scripts/local.mjs",
     "password-hash": "node scripts/password-hash.mjs",
     "db:migrate": "node scripts/migrate.mjs",
-    "start": "node scripts/start-vercel.mjs"
+    "start": "node --env-file-if-exists=.env.local scripts/start-vercel.mjs"
   },
   "keywords": [],
   "author": "",

@@ -1,4 +1,5 @@
 const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow' });
+const rubles = new Intl.NumberFormat('ru-RU', { style:'currency', currency:'RUB' });
 const status = item => item.collected ? 'Забрали' : 'Принята';
 const delivery = { pending:'Уведомление ожидает отправки.', sending:'Уведомление отправляется.',
   sent:'Клиент уведомлён.', failed:'Уведомление не доставлено. Статус «Забрали» сохранён.' };
@@ -38,11 +39,17 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
   }
 
   function detail(view, item) {
+    const price = item.price == null ? 'Цена не выставлена.' : 'Цена: ' + rubles.format(item.price);
+    const priceControls = item.canSetPrice ? '<div class="form-actions">' +
+      button(item.price == null ? 'Выставить цену' : 'Изменить цену',{id:'pickup-price-edit'}) +
+      '</div><form id="pickup-price" hidden>' + field('price','Цена, ₽',item.price ?? '',{required:true,max:15}) +
+      '<p class="error" role="status" hidden></p><div class="form-actions">' +
+      button('Сохранить цену',{type:'submit',className:'primary'}) + '</div></form>' : '';
     openDialog('Заявка №' + escape(item.number),
       '<dl class="pickup-details"><dt>Клиент</dt><dd>' + escape(item.client_name) +
       '</dd><dt>Место забора</dt><dd>' + escape(item.address) +
       '</dd><dt>Контактный номер</dt><dd>' + escape(item.phone) +
-      '</dd><dt>Статус</dt><dd>' + status(item) + '</dd></dl>' +
+      '</dd><dt>Статус</dt><dd>' + status(item) + '</dd></dl><p>' + escape(price) + '</p>' + priceControls +
       '<p><a class="btn" href="/api/pickups/' + escape(item.id) + '/file" download>Скачать накладную</a> <span>' +
       escape(item.file_name) + '</span></p>' +
       (item.collected ? '<p>Забрали <strong>' + escape(Number(item.quantity).toLocaleString('ru-RU',{maximumFractionDigits:6})) +
@@ -52,6 +59,23 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       field('unit','Единица измерения','шт.',{required:true,max:28}) +
       '<p class="error" role="status" hidden></p><div class="form-actions">' +
       button('Сохранить',{type:'submit',className:'primary'}) + '</div></form>'));
+    const priceForm = dialog.querySelector('#pickup-price');
+    if (priceForm) {
+      dialog.querySelector('#pickup-price-edit').onclick = event => {
+        event.currentTarget.parentElement.hidden = true;
+        priceForm.hidden = false;
+        priceForm.elements.price.focus();
+      };
+      priceForm.onsubmit = event => {
+        event.preventDefault();
+        loading(event.submitter,'Сохранение…',async () => {
+          try {
+            const saved = await api('/api/pickups/' + item.id + '/price','POST',{price:priceForm.elements.price.value});
+            if (dialog.open && priceForm.isConnected) detail(view,{...item,...saved});
+          } catch (error) { displayError(priceForm.querySelector('p.error'),msg(error)); }
+        });
+      };
+    }
     const form = dialog.querySelector('#pickup-collect');
     if (!form) {
       const state = dialog.querySelector('#pickup-delivery');

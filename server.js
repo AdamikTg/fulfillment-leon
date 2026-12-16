@@ -1,6 +1,6 @@
 import express from 'express';
 import worker from './dist/server/index.js';
-import { hasSessionCookie } from './src/auth.js';
+import { hasSessionCookie, roleLoginEnabled } from './src/auth.js';
 import { databaseBinding, migrateDatabase, openDatabase } from './src/database.js';
 import { mountPickupSite } from './src/pickup.js';
 import { mountTelegram } from './src/telegram.js';
@@ -46,7 +46,7 @@ app.use(async (incoming,outgoing)=>{
 
   let database;
   if(url.pathname==='/api/session' && request.method==='GET' && !hasSessionCookie(request)) {
-    return outgoing.set('Cache-Control','no-store').json({signedIn:false,first:false});
+    return outgoing.set('Cache-Control','no-store').json({signedIn:false,first:false,role:null,roleLogin:roleLoginEnabled(process.env)});
   }
   if(url.pathname.startsWith('/api/')) {
     if(!process.env.DATABASE_URL && !process.env.POSTGRES_URL) {

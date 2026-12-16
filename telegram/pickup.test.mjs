@@ -29,7 +29,7 @@ test('забор от приглашения до уведомления с Post
     const cookie = randomBytes(32).toString('hex');
     const password = await makeHash('fictional-test-password');
     await pool.query("INSERT INTO settings (key,value) VALUES ('password',$1)", [password]);
-    await pool.query('INSERT INTO sessions VALUES ($1,$2,$3)', [
+    await pool.query('INSERT INTO sessions (token,auth_version,expires) VALUES ($1,$2,$3)', [
       await digest(cookie), await digest(password), Math.floor(Date.now()/1000)+3600,
     ]);
     const aliceId = randomUUID(), bobId = randomUUID();

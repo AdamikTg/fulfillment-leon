@@ -32,6 +32,7 @@ export function mountPickupSite(app, getDatabase) {
     req.pickupDb = await getDatabase();
     const session = await authenticate(request, { ...process.env, DB: databaseBinding(req.pickupDb) });
     if (!session || session.first) return fail(res, 403, 'Войдите, чтобы продолжить.');
+    req.canSetPrice = session.role === 'management';
     next();
   });
   router.use(json({ limit: '4kb' }));
@@ -94,7 +95,17 @@ export function mountPickupSite(app, getDatabase) {
   router.get('/:id', async (req, res) => {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
     const { rows: [item] } = await req.pickupDb.query(
-      'SELECT ' + fields + ',client_name FROM pickups WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
+      'SELECT ' + fields + ',client_name,price FROM pickups WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
+    if (!item) return fail(res, 404, 'Заявка не найдена.');
+    res.json({ ...item, canSetPrice: req.canSetPrice });
+  });
+  router.post('/:id/price', async (req, res) => {
+    if (!req.canSetPrice) return fail(res, 403, 'Выставлять цену может только руководство.');
+    if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
+    const price = typeof req.body?.price === 'string' ? req.body.price.trim().replace(',', '.') : '';
+    if (!/^\d{1,12}(?:\.\d{1,2})?$/.test(price)) return fail(res, 422, 'Введите цену в рублях с точностью до двух знаков.');
+    const { rows: [item] } = await req.pickupDb.query(
+      'UPDATE pickups SET price=$1 WHERE id=$2 AND number IS NOT NULL RETURNING price', [price,req.params.id]);
     if (!item) return fail(res, 404, 'Заявка не найдена.');
     res.json(item);
   });

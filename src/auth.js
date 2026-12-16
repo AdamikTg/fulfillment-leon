@@ -1,6 +1,9 @@
 const iterations = 100000;
 const encoder = new TextEncoder();
-const sessionAge = 8 * 60 * 60;
+const sessionAge = 14 * 24 * 60 * 60;
+const hashPattern = /^[a-f0-9]{32}\.[a-f0-9]{64}$/;
+export const roleLoginEnabled = env => Boolean(env.STAFF_PASSWORD_HASH || env.MANAGEMENT_PASSWORD_HASH);
+const rolesReady = env => [env.STAFF_PASSWORD_HASH,env.MANAGEMENT_PASSWORD_HASH].every(hash=>hashPattern.test(hash || ''));
 const hex = bytes => Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2,'0')).join('');
 const random = size => hex(crypto.getRandomValues(new Uint8Array(size)));
 export const digest = async data => hex(await crypto.subtle.digest('SHA-256',typeof data==='string'?encoder.encode(data):data));
@@ -18,7 +21,7 @@ function equal(first,second) {
   return diff===0;
 }
 async function verify(password,hash) {
-  return typeof password==='string' && password.length<=128 && /^[a-f0-9]{32}\.[a-f0-9]{64}$/.test(hash || '') &&
+  return typeof password==='string' && password.length<=128 && hashPattern.test(hash || '') &&
     equal(await makeHash(password,hash.split('.')[0]),hash);
 }
 export const now = () => Math.floor(Date.now()/1000);
@@ -44,18 +47,25 @@ async function passwordState(env) {
 export async function authenticate(request,env) {
   const token=rawToken(request);
   if(!token) return null;
+  const found=await env.DB.prepare('SELECT auth_version, role FROM sessions WHERE token = ? AND expires > ?')
+    .bind(await digest(token),now()).first();
+  if(!found) return null;
+  if(roleLoginEnabled(env)) {
+    if(!rolesReady(env)) return null;
+    const hash=found.role==='management' ? env.MANAGEMENT_PASSWORD_HASH : env.STAFF_PASSWORD_HASH;
+    return hashPattern.test(hash || '') && equal(found.auth_version,await digest('role:'+found.role+':'+hash)) ?
+      {role:found.role,first:false} : null;
+  }
   const state=await passwordState(env);
-  const found=await env.DB.prepare('SELECT auth_version FROM sessions WHERE token = ? AND expires > ?')
-    .bind(await digest(token),now()).first('auth_version');
-  return found && equal(found,state.version) ? state : null;
+  return equal(found.auth_version,state.version) ? {...state,role:'staff'} : null;
 }
-async function issueSession(request,env,version,first) {
+async function issueSession(request,env,version,first,role='staff') {
   const token=random(32);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now()),
-    env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await digest(token),version,now()+sessionAge),
+    env.DB.prepare('INSERT INTO sessions (token, auth_version, expires, role) VALUES (?, ?, ?, ?)').bind(await digest(token),version,now()+sessionAge,role),
   ]);
-  return json({signedIn:true,first},200,{'Set-Cookie':sessionCookie(request,token,sessionAge)});
+  return json({signedIn:true,first,role},200,{'Set-Cookie':sessionCookie(request,token,sessionAge)});
 }
 async function ipKey(request,scope) {
   const ip=request.headers.get('CF-Connecting-IP') || 'local';
@@ -87,11 +97,25 @@ const waitMessage='Слишком много попыток. Попробуйт�
 export async function handleAuth(path,request,env,body) {
   const {DB}=env;
   if(path==='/api/login') {
-    const state=await passwordState(env);
-    if(!state.hash) return fail('Владелец ещё не настроил пароль.',503);
+    const dual=roleLoginEnabled(env);
+    const state=dual ? null : await passwordState(env);
+    if(dual ? !rolesReady(env) : !state.hash) {
+      return fail('Владелец ещё не настроил пароль.',503);
+    }
     const key=await ipKey(request,'login');
     const attempts=await countAttempt(DB,key,900);
     if(attempts>8) return fail(waitMessage,429);
+    if(dual) {
+      const [staff, management]=await Promise.all([
+        verify(body.password,env.STAFF_PASSWORD_HASH), verify(body.password,env.MANAGEMENT_PASSWORD_HASH),
+      ]);
+      if(!staff && !management) return fail('Неверный пароль',401);
+      if(staff && management) return fail('Владелец должен задать разные пароли.',503);
+      const role=management ? 'management' : 'staff';
+      const hash=management ? env.MANAGEMENT_PASSWORD_HASH : env.STAFF_PASSWORD_HASH;
+      await DB.prepare('DELETE FROM attempts WHERE key = ?').bind(key).run();
+      return issueSession(request,env,await digest('role:'+role+':'+hash),false,role);
+    }
     if(!await verify(body.password,state.hash)) return fail('Неверный пароль.',401);
     await DB.prepare('DELETE FROM attempts WHERE key = ?').bind(key).run();
     return issueSession(request,env,state.version,state.first);
@@ -100,6 +124,9 @@ export async function handleAuth(path,request,env,body) {
     const token=rawToken(request);
     if(token) await DB.prepare('DELETE FROM sessions WHERE token = ?').bind(await digest(token)).run();
     return json({ok:true},200,{'Set-Cookie':sessionCookie(request,'',0)});
+  }
+  if(roleLoginEnabled(env) && ['/api/password','/api/reset-request','/api/reset-password'].includes(path)) {
+    return fail('Пароли хранятся в настройках сервера.',404);
   }
   if(path==='/api/password') {
     const state=await authenticate(request,env);

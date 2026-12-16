@@ -1,5 +1,5 @@
 import { CATALOG_BYTE_LIMIT, CATALOG_LIMIT, sanitizeProduct } from './catalog.js';
-import { authenticate, digest, fail, handleAuth, json, setting } from './auth.js';
+import { authenticate, digest, fail, handleAuth, json, roleLoginEnabled, setting } from './auth.js';
 import { clean, inspectRows, MAX_ROWS, TYPES, dateText } from './shared.js';
 import { assets } from './assets.js';
 
@@ -142,7 +142,7 @@ async function api(request, env, url) {
     if(auth) return auth;
   }
   const session=await authenticate(request,env);
-  if(path==='/api/session' && method==='GET') return json({signedIn:!!session,first:session?.first || false});
+  if(path==='/api/session' && method==='GET') return json({signedIn:!!session,first:session?.first || false,role:session?.role || null,roleLogin:roleLoginEnabled(env)});
   if(!session) return fail('Войдите, чтобы продолжить.',401);
   if(session.first) return fail('Смените временный пароль, чтобы продолжить.',403);
   if(path==='/api/catalog' && method==='GET') {
