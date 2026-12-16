@@ -1,9 +1,19 @@
 import { parseCommand } from './command.mjs';
-import { pickupFileBytes } from './pickup-fields.mjs';
+import { pickupFileBytes, pickupQuantity as compactQty, pickupStatuses } from './pickup-fields.mjs';
 
 const menu = [[{ text: '📦 Заказать забор', callback_data: 'pickup:new' }],
   [{ text: '📋 Мои заявки', callback_data: 'pickup:mine' }]];
-const compactQty = value => String(value).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').replace('.', ',');
+const currentStage = row => row.stage ?? (row.collected ? 1 : 0);
+function stageMessage(step, quantity, unit) {
+  const data = step.data;
+  if (step.stage === 2) {
+    return 'Приняли на склад ' + compactQty(data.quantity) + ' ' + unit +
+      (Number(data.quantity) === Number(quantity) ? '' : ' из ' + compactQty(quantity)) + '.' +
+      (data.reason ? '\nПричина: ' + data.reason : '');
+  }
+  if (step.stage === 3) return 'Отметили работы: ' + data.work;
+  return 'Отгрузили: ' + data.destination + (data.tracking ? '\nТрек-номер: ' + data.tracking : '');
+}
 const stageOf = draft => !draft.address ? 'address' : !draft.phone ? 'phone' : !draft.file_name ? 'file' : 'review';
 
 export function createPickupBot({ telegram, site, username, download }) {
@@ -40,10 +50,18 @@ export function createPickupBot({ telegram, site, username, download }) {
         return prompt(chat, (await api('/start', { telegramId })).draft);
       case 'mine': {
         const { orders, before } = await api('/mine', { telegramId, before: id });
-        const lines = orders.map(row => '№' + row.number + ' · ' + (row.collected ?
-          'Забрали · ' + compactQty(row.quantity) + ' ' + row.unit : 'Принята'));
-        const keys = before ? [[{ text: 'Следующие заявки', callback_data: 'pickup:mine:' + before }], ...menu] : menu;
+        const lines = orders.map(row => '№' + row.number + ' · ' + pickupStatuses[currentStage(row)] +
+          (currentStage(row) === 1 ? ' · ' + compactQty(row.quantity) + ' ' + row.unit : ''));
+        const keys = before ? [[{ text: 'Следующие заявки', callback_data: 'pickup:mine:' + before }]] : [];
+        keys.push(...orders.map(row => [{text:'Открыть №'+row.number,callback_data:'pickup:detail:'+row.id}]),...menu);
         return send(chat, lines.length ? 'Мои заявки\n\n' + lines.join('\n') : 'У вас пока нет заявок.', keys);
+      }
+      case 'detail': {
+        const { order } = await api('/detail',{telegramId,id});
+        const lines = ['Заявка №' + order.number, 'Статус: ' + pickupStatuses[currentStage(order)], 'Место забора: ' + order.address];
+        if (order.collected) lines.push('Забрали ' + compactQty(order.quantity) + ' ' + order.unit + '.');
+        for (const step of order.stages) lines.push(stageMessage(step,order.quantity,order.unit));
+        return send(chat,lines.join('\n'),menu);
       }
       case 'edit':
         return prompt(chat, (await api('/edit', { telegramId, id, revision })).draft);
@@ -108,25 +126,35 @@ export function createPickupBot({ telegram, site, username, download }) {
       else if (error.code === 413) await send(chat.id, 'Пришлите файл размером до 2,5 МБ.');
       else if (error.code === 400 && invite) await send(chat.id, 'Проверьте ссылку приглашения.');
       else if (error.code === 422) await send(chat.id, 'Проверьте данные для этого шага и отправьте их ещё раз.');
+      else if (error.code === 404 && query) await send(chat, 'Заявка не найдена.', menu);
       else if (error.code === 409) await send(chat.id, 'Проверьте, все ли данные заявки заполнены.', menu);
       else await send(chat.id, 'Сайт не подтвердил действие. Повторите его позже.');
       return true;
     }
   }
 
-  async function notify() {
-    const notice = await api('/notices/next', {});
-    if (!notice) return;
+  async function deliver(path, notice, text) {
     let delivered = false;
     try {
-      await telegram('sendMessage', {
-        chat_id: Number(notice.telegram_id),
-        text: '✅ Товар забрали\n\nПо заявке №' + notice.number + ' забрали ' + compactQty(notice.quantity) + ' ' + notice.unit + '.',
-      });
+      await telegram('sendMessage',{chat_id:Number(notice.telegram_id),text});
       delivered = true;
     } finally {
-      await api('/notices', { id: notice.id, delivered });
+      await api(path,{id:notice.id,stage:notice.stage,delivered});
     }
+  }
+
+  async function notify() {
+    const collected = await api('/notices/next',{});
+    if (collected) {
+      await deliver('/notices',collected,'✅ Товар забрали\n\nПо заявке №' + collected.number +
+        ' забрали ' + compactQty(collected.quantity) + ' ' + collected.unit + '.');
+    }
+    const next = await api('/stage-notices/next',{}).catch(error => {
+      if (error.code === 404) return null;
+      throw error;
+    });
+    if (next) await deliver('/stage-notices',next,'Заявка №' + next.number + '\n' +
+      stageMessage(next,next.quantity,next.unit));
   }
   return { handle, notify };
 }

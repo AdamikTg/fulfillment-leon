@@ -117,4 +117,14 @@ ALTER TABLE pickups ADD COLUMN IF NOT EXISTS price NUMERIC(14,2) CHECK (price >=
 
 CREATE UNIQUE INDEX IF NOT EXISTS pickup_open_draft ON pickups (telegram_id) WHERE number IS NULL;
 CREATE INDEX IF NOT EXISTS pickups_customer_history ON pickups (telegram_id, number DESC);
+CREATE TABLE IF NOT EXISTS pickup_stages (
+  pickup_id UUID NOT NULL REFERENCES pickups(id) ON DELETE CASCADE,
+  stage SMALLINT NOT NULL CHECK (stage BETWEEN 2 AND 4),
+  confirmed TIMESTAMPTZ NOT NULL DEFAULT now(),
+  data JSONB NOT NULL,
+  delivery TEXT CHECK (delivery IN ('pending','sending','sent','failed')),
+  delivery_at TIMESTAMPTZ,
+  PRIMARY KEY (pickup_id,stage)
+);
+CREATE INDEX IF NOT EXISTS pickup_stages_pending_notice ON pickup_stages (confirmed) WHERE delivery='pending';
 CREATE INDEX IF NOT EXISTS pickups_pending_notice ON pickups (number) WHERE delivery='pending';

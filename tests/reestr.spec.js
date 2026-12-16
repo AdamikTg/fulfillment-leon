@@ -729,4 +729,5 @@ test('забор в мобильном меню и карточка подтве
   await detail.getByLabel('Единица измерения').fill('коробок');
   await detail.getByRole('button',{name:'Сохранить',exact:true}).click();
   await expect(detail.getByText('Уведомление не доставлено. Статус «Забрали» сохранён.')).toBeVisible();
+  await expect(detail.getByRole('button',{name:'Принять на склад'})).toBeVisible();
 });

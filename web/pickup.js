@@ -1,13 +1,26 @@
+import { pickupAmount, pickupQuantity, pickupStatuses } from '../telegram/pickup-fields.mjs';
+
 const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow' });
 const rubles = new Intl.NumberFormat('ru-RU', { style:'currency', currency:'RUB' });
-const status = item => item.collected ? 'Забрали' : 'Принята';
+const time = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
+const status = item => item.stage ?? (item.collected ? 1 : 0);
+const instructions = [
+  ['Подтвердить забор','Укажите, сколько товара забрали.'],
+  ['Принять на склад','Укажите, сколько товара фактически поступило.'],
+  ['Отметить работы','Кратко запишите, что сделали с товаром.'],
+  ['Подтвердить отгрузку','Укажите, куда отправили товар, и добавьте трек-номер, если он есть.'],
+];
+const pending = state => state === 'pending' || state === 'sending';
 const delivery = { pending:'Уведомление ожидает отправки.', sending:'Уведомление отправляется.',
-  sent:'Клиент уведомлён.', failed:'Уведомление не доставлено. Статус «Забрали» сохранён.' };
+  sent:'Клиент уведомлён.' };
+const deliveryText = row => row.delivery === 'failed' ?
+  'Уведомление не доставлено. Статус «' + pickupStatuses[row.stage] + '» сохранён.' : delivery[row.delivery] || '';
 
 export function createPickupView({ api, dialog, openDialog, escape, field, button, displayError, msg, loading, showNotice, getClients }) {
   async function render(view, canManage) {
     view.innerHTML = '<section class="subpage" aria-label="Заявки на забор">' +
-      (canManage ? '<div class="form-actions">' + button('Создать заявку',{id:'pickup-create',className:'primary'}) + '</div>' : '') +
+      (canManage ? '<div class="form-actions">' + button('Добавить забор',{id:'pickup-create',className:'primary'}) + '</div>' : '') +
+      '<p class="muted">Откройте заявку и нажмите кнопку следующего этапа. После подтверждения клиент увидит обновление в Telegram.</p>' +
       '<div class="table-viewport" tabindex="0" role="region" aria-label="Таблица заявок"><table class="list pickup-list">' +
       '<thead><tr><th>Номер</th><th>Клиент</th><th>Дата</th><th>Место забора</th><th>Статус</th></tr></thead>' +
       '<tbody><tr><td class="empty" colspan="5">Загрузка…</td></tr></tbody></table></div>' +
@@ -21,8 +34,8 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       body.innerHTML = rows.length ? rows.map(item =>
         '<tr><td><button class="btn" type="button" data-pickup="' + escape(item.id) + '">№' + escape(item.number) +
         '</button></td><td>' + escape(item.client_name) + '</td><td class="num">' + date.format(new Date(item.submitted)) +
-        '</td><td>' + escape(item.address) + '</td><td>' + status(item) +
-        (item.delivery === 'failed' ? '<br><span class="error">Уведомление не доставлено</span>' : '') + '</td></tr>').join('') :
+        '</td><td>' + escape(item.address) + '</td><td>' + pickupStatuses[status(item)] +
+        (item.delivery === 'failed' || item.failed_stage ? '<br><span class="error">Уведомление не доставлено</span>' : '') + '</td></tr>').join('') :
         '<tr><td colspan="5" class="empty">Заявок на забор пока нет.</td></tr>';
     } catch (error) {
       body.replaceChildren();
@@ -92,7 +105,35 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
     };
   }
 
+  function historyRows(item) {
+    const rows = [{stage:0,confirmed:item.submitted,summary:''}];
+    if (item.collected) rows.push({
+      stage:1,confirmed:item.collected,delivery:item.delivery,
+      summary:pickupQuantity(item.quantity) + ' ' + item.unit,
+    });
+    for (const step of item.stages || []) {
+      const data = step.data;
+      const summary = step.stage === 2 ? pickupQuantity(data.quantity) + ' из ' + pickupQuantity(item.quantity) +
+        ' (' + item.unit + ')' + (data.reason ? '. Причина: ' + data.reason : '') :
+        step.stage === 3 ? data.work : data.destination + (data.tracking ? ' · Трек-номер: ' + data.tracking : '');
+      rows.push({...step,summary});
+    }
+    return rows;
+  }
+
   function detail(view, item, canManage) {
+    const step = status(item);
+    const next = instructions[step];
+    const rows = historyRows(item);
+    const stepFields = [
+      () => field('quantity','Фактическое количество','',{required:true,max:19}) +
+        field('unit','Единица измерения','шт.',{required:true,max:28}),
+      () => '<p>Забрали: <strong>' + escape(pickupQuantity(item.quantity) + ' ' + item.unit) + '</strong>.</p>' +
+        field('quantity','Фактически поступило','',{required:true,max:19}) +
+        '<p id="pickup-difference" hidden></p><div id="pickup-reason" hidden>' + field('reason','Причина расхождения (необязательно)','',{max:350}) + '</div>',
+      () => field('work','Что сделали','',{required:true,max:350,placeholder:'Например, упаковали и промаркировали'}),
+      () => field('destination','Куда отправили','',{required:true,max:350}) + field('tracking','Трек-номер (необязательно)','',{max:120}),
+    ];
     const price = item.price == null ? 'Цена не выставлена.' : 'Цена: ' + rubles.format(item.price);
     const priceControls = item.canSetPrice ? '<div class="form-actions">' +
       button(item.price == null ? 'Выставить цену' : 'Изменить цену',{id:'pickup-price-edit'}) +
@@ -103,16 +144,20 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       '<dl class="pickup-details"><dt>Клиент</dt><dd>' + escape(item.client_name) +
       '</dd><dt>Место забора</dt><dd>' + escape(item.address) +
       '</dd><dt>Контактный номер</dt><dd>' + escape(item.phone) +
-      '</dd><dt>Статус</dt><dd>' + status(item) + '</dd></dl><p>' + escape(price) + '</p>' + priceControls +
+      '</dd><dt>Статус</dt><dd>' + pickupStatuses[step] + '</dd></dl><p>' + escape(price) + '</p>' + priceControls +
       (item.file_name ? '<p><a class="btn" href="/api/pickups/' + escape(item.id) + '/file" download>Скачать накладную</a> <span>' +
       escape(item.file_name) + '</span></p>' : '<p class="muted">Накладная не приложена.</p>') +
-      (item.collected ? '<p>Забрали <strong>' + escape(Number(item.quantity).toLocaleString('ru-RU',{maximumFractionDigits:6})) +
-      ' ' + escape(item.unit) + '</strong>.</p><p id="pickup-delivery" role="status">' + (delivery[item.delivery] || '') + '</p>' :
-      '<div class="form-actions">' + button('Подтвердить забор',{id:'pickup-confirm',className:'primary'}) +
-      '</div><form id="pickup-collect" hidden>' + field('quantity','Фактическое количество','',{required:true,max:19}) +
-      field('unit','Единица измерения','шт.',{required:true,max:28}) +
+      (next ? '<div id="pickup-next"><p class="muted">' + next[1] + '</p><div class="form-actions">' +
+      button(next[0],{id:'pickup-confirm',className:'primary'}) +
+      '</div></div><form id="pickup-collect" hidden>' + stepFields[step]() +
       '<p class="error" role="status" hidden></p><div class="form-actions">' +
-      button('Сохранить',{type:'submit',className:'primary'}) + '</div></form>'));
+      button('Сохранить',{type:'submit',className:'primary'}) + '</div></form>' : '') +
+      '<section class="pickup-history" aria-label="История этапов"><h3>История этапов</h3><ol>' +
+      rows.map(row => '<li><strong>' + pickupStatuses[row.stage] + '</strong> <time>' +
+        escape(time.format(new Date(row.confirmed))) + '</time>' +
+        (row.summary ? '<div>' + escape(row.summary) + '</div>' : '') +
+        '<div data-stage-delivery="' + row.stage + '" role="status">' + deliveryText(row) + '</div></li>').join('') +
+      '</ol></section>');
     const priceForm = dialog.querySelector('#pickup-price');
     if (priceForm) {
       dialog.querySelector('#pickup-price-edit').onclick = event => {
@@ -130,33 +175,53 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         });
       };
     }
-    const form = dialog.querySelector('#pickup-collect');
-    if (!form) {
-      const state = dialog.querySelector('#pickup-delivery');
-      async function refresh() {
-        if (!dialog.open || !state.isConnected) return;
-        try {
-          const recent = await api('/api/pickups/' + item.id);
-          if (!dialog.open || !state.isConnected) return;
-          state.textContent = delivery[recent.delivery] || '';
-          if (recent.delivery === 'pending' || recent.delivery === 'sending') setTimeout(refresh, 4000);
-          else if (view.isConnected) void render(view,canManage);
-        } catch { state.textContent = 'Не удалось обновить состояние уведомления. Откройте заявку ещё раз.'; }
+    const timeline = dialog.querySelector('.pickup-history');
+    async function refresh() {
+      if (!dialog.open || !timeline.isConnected) return;
+      try {
+        const recent = historyRows(await api('/api/pickups/' + item.id));
+        if (!dialog.open || !timeline.isConnected) return;
+        for (const row of recent) {
+          const state = timeline.querySelector('[data-stage-delivery="' + row.stage + '"]');
+          if (state) state.textContent = deliveryText(row);
+        }
+        if (recent.some(row => pending(row.delivery))) setTimeout(refresh,4000);
+        else if (view.isConnected) void render(view,canManage);
+      } catch {
+        if (timeline.isConnected && dialog.open) setTimeout(refresh,8000);
       }
-      if (item.delivery === 'pending' || item.delivery === 'sending') setTimeout(refresh, 4000);
-      return;
     }
-    dialog.querySelector('#pickup-confirm').onclick = event => {
-      event.currentTarget.parentElement.hidden = true;
+    if (rows.some(row => pending(row.delivery))) setTimeout(refresh,4000);
+    const form = dialog.querySelector('#pickup-collect');
+    if (!form) return;
+    dialog.querySelector('#pickup-confirm').onclick = () => {
+      dialog.querySelector('#pickup-next').hidden = true;
       form.hidden = false;
-      form.elements.quantity.focus();
+      form.querySelector('input').focus();
     };
+    if (step === 1) {
+      const difference = form.querySelector('#pickup-difference');
+      const reason = form.querySelector('#pickup-reason');
+      form.elements.quantity.oninput = () => {
+        const value = pickupAmount(form.elements.quantity.value,true);
+        const mismatch = value != null && Number(value) !== Number(item.quantity);
+        difference.hidden = reason.hidden = !mismatch;
+        form.elements.reason.disabled = !mismatch;
+        difference.textContent = mismatch ? 'Расхождение: забрали ' + pickupQuantity(item.quantity) +
+          ', поступило ' + pickupQuantity(value) + ' (' + item.unit + ').' : '';
+      };
+    }
     form.onsubmit = event => {
       event.preventDefault();
       loading(event.submitter,'Сохранение…',async () => {
         try {
-          const saved = await api('/api/pickups/' + item.id + '/collect','POST',Object.fromEntries(new FormData(form)));
-          if (dialog.open && form.isConnected) detail(view,{...item,...saved},canManage);
+          const data = Object.fromEntries(new FormData(form));
+          const path = '/api/pickups/' + item.id;
+          await api(path + (step === 0 ? '/collect' : '/stage'),'POST',step === 0 ? data : {...data,stage:step+1});
+          if (dialog.open && form.isConnected) {
+            const updated = await api(path);
+            if (dialog.open && form.isConnected) detail(view,updated,canManage);
+          }
           if (view.isConnected) void render(view,canManage);
         } catch (error) { displayError(form.querySelector('p.error'), msg(error)); }
       });

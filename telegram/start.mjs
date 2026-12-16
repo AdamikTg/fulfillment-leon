@@ -47,7 +47,7 @@ async function main() {
     for (let attempt = 0; ; attempt++) {
       try { return await request(new URL('/api/telegram' + route, base), options, 18000); }
       catch (error) {
-        if (['/reset','/pickups/notices/next'].includes(route) || attempt >= 1 || (error.code >= 400 && error.code < 500 && error.code !== 429)) throw error;
+        if (['/reset','/pickups/notices/next','/pickups/stage-notices/next'].includes(route) || attempt >= 1 || (error.code >= 400 && error.code < 500 && error.code !== 429)) throw error;
         await sleep(600);
       }
     }
