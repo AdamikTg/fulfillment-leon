@@ -1,5 +1,32 @@
 export const validHistoryPage=page=>Number.isSafeInteger(page) && page>=0 && page<=500;
 
+const chatRows=`
+  SELECT p.number,to_timestamp((record.item->>'moment')::bigint) AS date,NULL::integer AS stage,'chat' AS source,
+    record.item->>'quantity' AS quantity,record.item->>'unit' AS unit,NULL::text AS comment,record.item AS evidence,
+    h.chat_id||':'||e.message_id||':'||(record.position-1) AS key,h.client_id,c.name AS client_name
+  FROM pickup_history_chats h JOIN clients c ON c.id=h.client_id
+  JOIN pickup_history_evidence e ON e.chat_id=h.chat_id
+  CROSS JOIN LATERAL jsonb_array_elements(e.entries) WITH ORDINALITY AS record(item,position)
+  LEFT JOIN pickup_history_links l ON l.chat_id=e.chat_id AND l.message_id=e.message_id AND l.position=record.position-1
+  LEFT JOIN pickups p ON p.id=l.pickup_id
+  WHERE h.consent='ready' AND record.item->>'kind'<>'opening'`;
+
+export async function pendingHistory(db,page) {
+  const {rows}=await db.query(chatRows+' AND l.pickup_id IS NULL ORDER BY date DESC,key DESC OFFSET $1 LIMIT 21',[page*20]);
+  return {entries:rows.slice(0,20),next:rows.length>20?page+1:null};
+}
+
+export async function linkHistory(db,{chat,message,position,number}) {
+  const {rowCount}=await db.query(`
+    INSERT INTO pickup_history_links (chat_id,message_id,position,pickup_id)
+    SELECT h.chat_id,e.message_id,$3::integer,p.id
+    FROM pickup_history_chats h JOIN pickups p ON p.client_id=h.client_id AND p.number=$4
+    JOIN pickup_history_evidence e ON e.chat_id=h.chat_id AND e.message_id=$2
+    WHERE h.chat_id=$1 AND h.consent='ready' AND e.entries->$3::integer IS NOT NULL
+      AND e.entries->$3::integer->>'kind'<>'opening' ON CONFLICT DO NOTHING`,[chat,message,position,number]);
+  return rowCount>0;
+}
+
 export async function clientHistory(db,clientId,page=0) {
   const {rows:[client]}=await db.query('SELECT name FROM clients WHERE id=$1',[clientId]);
   if (!client) return null;
@@ -20,11 +47,8 @@ export async function clientHistory(db,clientId,page=0) {
         NULL,p.id::text
       FROM pickups p JOIN pickup_stages s ON s.pickup_id=p.id WHERE p.client_id=$1
       UNION ALL
-      SELECT p.number,to_timestamp((e.entries->l.position->>'moment')::bigint),NULL,'chat',
-        e.entries->l.position->>'quantity',e.entries->l.position->>'unit',NULL,e.entries->l.position,
-        l.chat_id||':'||l.message_id||':'||l.position
-      FROM pickups p JOIN pickup_history_links l ON l.pickup_id=p.id
-      JOIN pickup_history_evidence e USING(chat_id,message_id) WHERE p.client_id=$1
+      SELECT number,date,stage,source,quantity,unit,comment,evidence,key
+      FROM (${chatRows} AND h.client_id=$1) telegram
     ) history ORDER BY date DESC,number DESC,stage DESC NULLS LAST,key DESC OFFSET $2 LIMIT 9`,[clientId,page*8]);
   return {name:client.name,entries:rows.slice(0,8),next:rows.length>8?page+1:null};
 }

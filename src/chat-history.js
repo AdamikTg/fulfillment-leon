@@ -3,12 +3,13 @@ import { OWNER } from '../telegram/command.mjs';
 import { idPattern, plain, uuid, valid } from './pickup.js';
 import { transaction } from './database.js';
 import { pickupAmount } from '../telegram/pickup-fields.mjs';
+import { linkHistory } from './client-history.js';
 import { historySource } from '../telegram/history-import.mjs';
 
 const cap=2000;
 const gone=res=>res.status(409).json({error:'Откройте подтверждение для этого чата заново.'});
 const candidateSelect='SELECT c.id,c.name,c.inn FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id';
-const eligibleEntry = entry => ['opening','pickup','receipt','work','shipment'].includes(entry?.kind) &&
+const eligibleEntry = entry => ['opening','pickup','receipt','work','shipment','planned'].includes(entry?.kind) &&
   plain(entry.excerpt,240) && (entry.number==null||valid(entry.number,idPattern)) &&
   (entry.link==null||historySource(entry.link)) && Number.isSafeInteger(entry.moment) &&
   entry.moment>0 && entry.moment<4102444800 &&
@@ -89,23 +90,16 @@ export function historyRouter(getDatabase) {
       if (!selected) return null;
       const {rows:[total]}=await client.query(
         'SELECT count(*)::int AS count FROM pickup_history_evidence WHERE chat_id=$1',[chat]);
-      let added=0,attached=0,truncated=false;
+      let added=0,truncated=false;
       for (const message of messages) {
         if (total.count+added>=cap) {truncated=true;break;}
         const response=await client.query(
           'INSERT INTO pickup_history_evidence (chat_id,message_id,entries) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',
           [chat,message.id,JSON.stringify(message.entries)]);
         added+=response.rowCount;
-        if (response.rowCount) attached+=(await client.query(`
-          INSERT INTO pickup_history_links (chat_id,message_id,position,pickup_id)
-          SELECT $1,$2,(entries.position-1)::smallint,p.id
-          FROM jsonb_array_elements($3::jsonb) WITH ORDINALITY AS entries(item,position)
-          JOIN pickups p ON p.client_id=$4 AND p.number::text=entries.item->>'number'
-          WHERE entries.item->>'kind'<>'opening' ON CONFLICT DO NOTHING`,
-        [chat,message.id,JSON.stringify(message.entries),selected.client_id])).rowCount;
       }
       if (gap || truncated) await client.query('UPDATE pickup_history_chats SET gap=true WHERE chat_id=$1',[chat]);
-      return {added,attached,truncated};
+      return {added,attached:0,truncated};
     });
     if (!result) return gone(res);
     res.json(result);
@@ -126,14 +120,7 @@ export function historyRouter(getDatabase) {
   router.post('/link-record',async(req,res)=>{
     const {chat,message,position,number}=req.body;
     if (![message,number].every(id=>valid(id,idPattern))||!Number.isInteger(position)||position<0||position>11) return res.sendStatus(400);
-    const {rowCount}=await req.db.query(`
-      INSERT INTO pickup_history_links (chat_id,message_id,position,pickup_id)
-      SELECT h.chat_id,e.message_id,$3::integer,p.id
-      FROM pickup_history_chats h JOIN pickups p ON p.client_id=h.client_id AND p.number=$4
-      JOIN pickup_history_evidence e ON e.chat_id=h.chat_id AND e.message_id=$2
-      WHERE h.chat_id=$1 AND h.consent='ready' AND e.entries->$3::integer IS NOT NULL
-        AND e.entries->$3::integer->>'kind'<>'opening' ON CONFLICT DO NOTHING`,[chat,message,position,number]);
-    if (!rowCount) return gone(res);
+    if (!await linkHistory(req.db,{chat,message,position,number})) return gone(res);
     res.json({ok:true});
   });
   router.post('/report',async(req,res)=>{

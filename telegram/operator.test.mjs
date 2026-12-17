@@ -24,7 +24,7 @@ const example={id:Number(peer),type:'personal_chat',messages:[
 
 test('JSON одного чата, забор не увеличивает остаток, планы не считаются',()=>{
   const parsed=desktopHistory(example,peer,OWNER);
-  assert.deepEqual(parsed.messages.map(m=>m.id),['1','3','4','5','6']);
+  assert.deepEqual(parsed.messages.map(m=>m.id),['1','2','3','4','5','6']);
   assert.throws(()=>desktopHistory(example,other,OWNER),/выбранного/);
   assert.throws(()=>desktopHistory({chats:{list:[example]}},peer,OWNER),/выбранного/);
   const rows=parsed.messages.map(({id,entries})=>({message_id:id,entries}));
@@ -145,20 +145,37 @@ test('рабочий доступ и импорт двух отказов, ст�
     const document={message:{chat:privateChat(OWNER),from:user(OWNER),reply_to_message:{message_id:next-1},
       document:{file_id:'made-up-file',file_name:'result.json',file_size:200}}};
     await history(document);
-    assert.equal((await pool.query('SELECT * FROM pickup_history_evidence')).rowCount,5);
+    assert.equal((await pool.query('SELECT * FROM pickup_history_evidence')).rowCount,6);
     await history(document);
-    assert.equal((await pool.query('SELECT * FROM pickup_history_evidence')).rowCount,5);
+    assert.equal((await pool.query('SELECT * FROM pickup_history_evidence')).rowCount,6);
     const systemAndChat=await host('/client-history',employee,{clientId:client});
     const website=await fetch(origin+'/api/pickups/clients/'+client+'/history',{headers:{Cookie:'reestr_session='+cookie}});
     assert.equal(website.status,200);
     assert.deepEqual(await website.json(),systemAndChat);
-    assert.equal(systemAndChat.entries.filter(entry=>entry.source==='chat'&&entry.evidence.kind==='shipment').length,1);
+    assert.equal(systemAndChat.entries.filter(entry=>entry.source==='chat'&&entry.evidence.kind==='shipment'&&entry.evidence.number==='1'&&entry.number===null).length,1);
+    const pending=systemAndChat.entries.find(entry=>entry.evidence?.kind==='planned');
+    assert.equal(pending.number,null);
+    assert.equal(pending.quantity,'100');
+    assert.equal((await host('/detail',employee,{id:pickup})).order.stage,2);
+    const denied=await fetch(origin+'/api/pickups/review',{headers:{Cookie:'reestr_session='+cookie}});
+    assert.equal(denied.status,403);
+    const managerCookie=randomBytes(32).toString('hex');
+    await pool.query('INSERT INTO sessions (token,auth_version,expires,role) VALUES ($1,$2,$3,$4)',
+      [await digest(managerCookie),await digest('role:management:'+process.env.MANAGEMENT_PASSWORD_HASH),Math.floor(Date.now()/1000)+3600,'management']);
+    const managerHeaders={Cookie:'reestr_session='+managerCookie,'Content-Type':'application/json'};
+    const queue=await fetch(origin+'/api/pickups/review',{headers:managerHeaders});
+    assert.equal(queue.status,200);
+    assert.ok((await queue.json()).entries.some(entry=>entry.key===pending.key));
+    const review=await fetch(origin+'/api/pickups/review',{method:'POST',headers:managerHeaders,
+      body:JSON.stringify({chat:peer,message:'5',position:0,number:'1'})});
+    assert.equal(review.status,200);
+    assert.equal((await host('/detail',employee,{id:pickup})).order.stage,2);
     await history(press(OWNER,'hist:bind:'+peer+':6:0'));
     assert.ok(last().reply_markup.inline_keyboard.flat().some(button=>button.callback_data==='hist:put:'+peer+':6:0:1'));
     await history(press(OWNER,'hist:put:'+peer+':6:0:1'));
     await assert.rejects(site('/history/link-record',{senderId:OWNER,chat:peer,message:'6',position:0,number:'1'}),{code:409});
     const linked=await host('/client-history',employee,{clientId:client});
-    assert.equal(linked.entries.filter(entry=>entry.source==='chat'&&entry.evidence.kind==='shipment').length,2);
+    assert.equal(linked.entries.filter(entry=>entry.source==='chat'&&entry.evidence.kind==='shipment'&&entry.number==='1').length,2);
     assert.equal(systemAndChat.entries.find(entry=>entry.stage===2).comment,'Внутренняя сверка');
     await bot(press(employee,'work:history:'+client));
     assert.match(last().text,/Внутренняя сверка/);
@@ -166,6 +183,13 @@ test('рабочий доступ и импорт двух отказов, ст�
     const customer=await site('/pickups/detail',{telegramId:peer,id:pickup});
     assert.doesNotMatch(JSON.stringify(customer),/Внутренняя сверка|Из старой переписки/);
     await assert.rejects(site('/pickups/detail',{telegramId:other,id:pickup}),{code:403});
+    const stageUpdate=await fetch(origin+'/api/pickups/'+pickup+'/stage',{method:'POST',headers:managerHeaders,
+      body:JSON.stringify({stage:3,work:'Учебная маркировка'})});
+    assert.equal(stageUpdate.status,200);
+    await bot(press(employee,'work:open:'+pickup));
+    assert.match(last().text,/Работы выполнены/);
+    const refreshed=await fetch(origin+'/api/pickups/clients/'+client+'/history',{headers:managerHeaders});
+    assert.ok((await refreshed.json()).entries.some(entry=>entry.stage===3&&entry.comment==='Учебная маркировка'));
     await bot(press(employee,'work:logout'));
     assert.equal((await host('/access',employee)).allowed,false);
     assert.ok(calls.filter(x=>x.method==='sendMessage').every(x=>!x.business_connection_id));

@@ -316,6 +316,10 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
   .pickup-list .pickup-actions {position:sticky;right:0;border-left:1px solid var(--rule)}
   .pickup-list td.pickup-actions {background:var(--white)}
 }
+.pickup-progress {display:flex;flex-wrap:wrap;gap:6px;padding:0;list-style:none}
+.pickup-progress li {padding:4px 8px;border:1px solid var(--rule);border-radius:4px;color:var(--muted)}
+.pickup-progress [aria-current="step"] {color:var(--accent);border-color:var(--accent);font-weight:600}
+.pickup-progress small {display:block;font-weight:400}
 .pickup-history {margin-top:20px;overflow-wrap:anywhere}
 .pickup-history ol {padding-inline-start:24px}
 .pickup-history li {margin-block:10px}

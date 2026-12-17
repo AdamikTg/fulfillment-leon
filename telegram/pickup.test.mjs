@@ -119,7 +119,7 @@ test('забор от приглашения до уведомления с Post
     assert.equal((await web('/'+item.id+'/collect',{quantity:'22',unit:'шт.'})).status,409);
     await bot.notify();
     assert.equal(last().chat_id,first);
-    assert.match(last().text,/забрали 12,5 коробок/);
+    assert.match(last().text,/Ваш товар забрали[\s\S]*забрали 12,5 коробок/);
     assert.equal((await json(web('/'+item.id))).delivery,'sent');
     await click(first,'pickup:mine');
     assert.match(last().text,/Забрали · 12,5 коробок/);
@@ -130,7 +130,7 @@ test('забор от приглашения до уведомления с Post
     const duplicates = await Promise.all([setStage(receivedStage),setStage(receivedStage)]);
     assert.deepEqual(duplicates.map(response=>response.status).sort(),[200,409]);
     await bot.notify();
-    assert.match(last().text,/10,5 коробок из 12,5[\s\S]*Две коробки не поступили/);
+    assert.match(last().text,/Ваш товар приняли на склад[\s\S]*10,5 коробок из 12,5[\s\S]*Две коробки не поступили/);
     const previousMessage = calls.length;
     await bot.notify();
     assert.equal(calls.length,previousMessage);
@@ -140,7 +140,7 @@ test('забор от приглашения до уведомления с Post
     blocked = false;
     await json(setStage({stage:4,destination:'Учебный склад WB',tracking:'FAKE-104'}));
     await bot.notify();
-    assert.match(last().text,/Отгрузили: Учебный склад WB\nТрек-номер: FAKE-104/);
+    assert.match(last().text,/Ваш товар отгрузили[\s\S]*Отгрузили: Учебный склад WB\nТрек-номер: FAKE-104/);
     const completed = await json(web('/'+item.id));
     assert.equal(completed.stage,4);
     assert.deepEqual(completed.stages.map(step=>step.delivery),['sent','failed','sent']);

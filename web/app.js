@@ -603,15 +603,18 @@ async function showClientHistory(client,page=0) {
   try {
     const history=await api('/api/pickups/clients/'+encodeURIComponent(client.id)+'/history?page='+page);
     if(!content.isConnected||!dialog.open) return;
-    content.innerHTML=(history.entries.length?'<ol class="pickup-history">'+history.entries.map(entry=>{
+    content.innerHTML=(history.entries.length?'<ol class="pickup-history">'+history.entries.map((entry,index)=>{
       const row=describeHistory(entry);
       const link=historySource(row.link);
       return '<li><time>'+escape(row.date)+'</time> · <strong>'+escape(row.heading)+'</strong><div>'+
         escape(row.source)+'</div>'+(row.details?'<div>'+escape(row.details)+'</div>':'')+
-        (link?'<a rel="noopener noreferrer" target="_blank" href="'+escape(link)+'">Сообщение в Telegram</a>':'')+'</li>';
+        (link?'<a rel="noopener noreferrer" target="_blank" href="'+escape(link)+'">Сообщение в Telegram</a>':'')+
+        (desk.canManagePickups&&entry.source==='chat'&&entry.number==null?button('Проверить запись',{id:'check-history-'+index}):'')+'</li>';
     }).join('')+'</ol>':'<p class="muted">Записей пока нет.</p>')+
       '<div class="form-actions">'+(page?button('Предыдущие',{id:'history-prev'}):'')+
       (history.next!==null?button('Следующие',{id:'history-next'}):'')+'</div>';
+    history.entries.forEach((entry,index)=>content.querySelector('#check-history-'+index)?.addEventListener('click',
+      ()=>pickups.reviewRecord(entry,client.id,()=>showClientHistory(client,page))));
     content.querySelector('#history-prev')?.addEventListener('click',()=>showClientHistory(client,page-1));
     content.querySelector('#history-next')?.addEventListener('click',()=>showClientHistory(client,history.next));
   } catch(error) {

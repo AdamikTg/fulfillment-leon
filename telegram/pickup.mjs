@@ -145,16 +145,17 @@ export function createPickupBot({ telegram, site, username, download }) {
   }
 
   async function notify() {
+    const titles={2:'📥 Ваш товар приняли на склад',3:'🛠 Работы с вашим товаром завершены',4:'📦 Ваш товар отгрузили'};
     const collected = await api('/notices/next',{});
     if (collected) {
-      await deliver('/notices',collected,'✅ Товар забрали\n\nПо заявке №' + collected.number +
+      await deliver('/notices',collected,'✅ Ваш товар забрали\n\nПо заявке №' + collected.number +
         ' забрали ' + compactQty(collected.quantity) + ' ' + collected.unit + '.');
     }
     const next = await api('/stage-notices/next',{}).catch(error => {
       if (error.code === 404) return null;
       throw error;
     });
-    if (next) await deliver('/stage-notices',next,'Заявка №' + next.number + '\n' +
+    if (next) await deliver('/stage-notices',next,titles[next.stage]+'\nЗаявка №' + next.number + '\n' +
       stageMessage(next,next.quantity,next.unit));
   }
   return { handle, notify };

@@ -37,7 +37,7 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
     ].join('\n'), [
       [button('🔗 Проверить связь', 'check'), button('🔄 Обновить статус', 'refresh')],
       ...(operator?[[button('🧰 Рабочая админка','work:menu')],
-        [button('🔐 Доступ Леону','work:grant'),button('Отозвать доступ','work:revoke')]]:[]),
+        [button('🔐 Доступ к владельцу','work:grant'),button('Отозвать доступ','work:revoke')]]:[]),
       ...(history?[[button('📥 Подключённые чаты','hist:menu:'+OWNER)]]:[]),
       ...(state?.chat_id ? [[button('Сбросить привязку', 'reset')]] : []),
     ]);

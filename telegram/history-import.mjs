@@ -1,6 +1,7 @@
 import { pickupAmount, pickupQuantity } from './pickup-fields.mjs';
 
 const verbs = [
+  ['planned',/^завтра\s+забер[её]м\s+/iu],
   ['opening',/^(?:\u043d\u0430\u0447\u0430\u043b\u044c\u043d\u044b\u0439 \u043e\u0441\u0442\u0430\u0442\u043e\u043a|\u043e\u0441\u0442\u0430\u0442\u043e\u043a \u043d\u0430 \u043d\u0430\u0447\u0430\u043b\u043e)\s*[:—-]\s*/iu],
   ['pickup',/^(?:забрали|забрано)\s*[:—-]?\s+/iu],
   ['receipt',/^(?:приняли(?: на склад)?|принято(?: на склад)?|поступило(?: на склад)?)\s*[:—-]?\s+/iu],
@@ -37,9 +38,10 @@ export function historyMessage({id, text, unix, date, media, link}) {
     const body=line.replace(/^(?:по\s+заявке|заявка)\s*№\s*[1-9]\d{0,14}\s*[:—-]?\s*/iu,'')
       .replace(/\s*[,(]?\s*(?:по\s+заявке|заявка)\s*№\s*[1-9]\d{0,14}\)?[.!]?$/iu,'');
     const verb = verbs.find(([,pattern])=>pattern.test(body));
-    if (!verb || !moment || ambiguous.test(body)) continue;
+    if (!verb || !moment || (verb[0]!=='planned' && ambiguous.test(body))) continue;
     const rest = body.replace(verb[1],'');
-    const named = afterName.exec(rest);
+    const planned=verb[0]==='planned' && new RegExp('^'+amount+'[.!]?$','u').exec(rest);
+    const named = planned?[null,'Товар не указан',planned[1],planned[2]]:afterName.exec(rest);
     const counted = named ? null : afterAmount.exec(rest);
     const base={kind:verb[0],moment,excerpt:line.slice(0,240),number,link:historySource(link)};
     if (!named && !counted) {

@@ -1,3 +1,4 @@
+import { describeHistory } from '../telegram/client-history.mjs';
 import { pickupAmount, pickupQuantity, pickupStatuses } from '../telegram/pickup-fields.mjs';
 
 const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow' });
@@ -20,13 +21,15 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
   async function render(view, canManage) {
     const columns=canManage?6:5;
     view.innerHTML = '<section class="subpage" aria-label="Заявки на забор">' +
-      (canManage ? '<div class="form-actions">' + button('Добавить забор',{id:'pickup-create',className:'primary'}) + '</div>' : '') +
+      (canManage ? '<div class="form-actions">' + button('На проверке',{id:'pickup-review'}) + button('Добавить забор',{id:'pickup-create',className:'primary'}) + '</div>' : '') +
       '<p class="muted">Откройте заявку и нажмите кнопку следующего этапа. После подтверждения клиент увидит обновление в Telegram.</p>' +
       '<div class="table-viewport" tabindex="0" role="region" aria-label="Таблица заявок"><table class="list pickup-list">' +
       '<thead><tr><th>Номер</th><th>Клиент</th><th>Дата</th><th>Место забора</th><th>Статус</th>' +
       (canManage?'<th class="pickup-actions">Действие</th>':'') + '</tr></thead>' +
       '<tbody><tr><td class="empty" colspan="'+columns+'">Загрузка…</td></tr></tbody></table></div>' +
       '<p class="error" role="status" hidden></p></section>';
+    const review=view.querySelector('#pickup-review');
+    if(review) review.onclick=()=>reviewList(view);
     const create = view.querySelector('#pickup-create');
     if (create) create.onclick = () => createDialog(view);
     const body = view.querySelector('tbody');
@@ -58,6 +61,71 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         if (dialog.open && pending.isConnected) displayError(pending, msg(error));
       });
     };
+  }
+
+  async function reviewList(view,page=0) {
+    view.innerHTML='<section class="subpage" aria-label="На проверке"><div class="form-actions">'+
+      button('Все заявки',{id:'pickup-all'})+'</div><h2>На проверке</h2><div id="review-entries" role="region" aria-label="Записи из Telegram">Загрузка…</div></section>';
+    view.querySelector('#pickup-all').onclick=()=>render(view,true);
+    const entries=view.querySelector('#review-entries');
+    try {
+      const result=await api('/api/pickups/review?page='+page);
+      if(!entries.isConnected) return;
+      entries.innerHTML=(result.entries.length?'<ol class="pickup-history">'+result.entries.map((entry,index)=>{
+        const row=describeHistory(entry);
+        return '<li><strong>'+escape(entry.client_name)+'</strong> · '+escape(row.date)+'<div>'+escape(row.heading)+'</div><div>'+
+          escape(row.details)+'</div><div>'+escape(row.source)+'</div>'+
+          button('Проверить запись',{id:'review-entry-'+index})+'</li>';
+      }).join('')+'</ol>':'<p>Записей на проверке нет.</p>')+
+        '<div class="form-actions">'+(page?button('Предыдущие',{id:'review-prev'}):'')+
+        (result.next!==null?button('Следующие',{id:'review-next'}):'')+'</div>';
+      result.entries.forEach((entry,index)=>{
+        entries.querySelector('#review-entry-'+index).onclick=()=>reviewRecord(entry,entry.client_id,()=>reviewList(view,page));
+      });
+      entries.querySelector('#review-prev')?.addEventListener('click',()=>reviewList(view,page-1));
+      entries.querySelector('#review-next')?.addEventListener('click',()=>reviewList(view,result.next));
+    } catch(error) {
+      if(entries.isConnected) entries.textContent=msg(error);
+    }
+  }
+
+  async function reviewRecord(entry,clientId,onSaved) {
+    const row=describeHistory(entry);
+    openDialog('Проверка записи из Telegram','<p>'+escape(row.date+' · '+row.heading)+'</p><p>'+escape(row.details)+
+      '</p><p class="muted">Привязка сохранит запись в истории. Фактический этап подтверждается в карточке заявки.</p>'+
+      '<div id="review-order-options" role="region" aria-label="Выбор заявки">Загрузка…</div>');
+    const target=dialog.querySelector('#review-order-options');
+    try {
+      const orders=await api('/api/pickups/review/'+encodeURIComponent(clientId)+'/orders');
+      if(!target.isConnected||!dialog.open) return;
+      if(!orders.length) {
+        target.textContent='У клиента пока нет заявок. Запись останется на проверке.';
+        return;
+      }
+      const hint=entry.evidence?.number;
+      target.innerHTML='<form><div class="field"><label for="review-order">Заявка клиента</label>'+
+        '<select class="input" id="review-order" name="number" required><option value="">Выберите заявку</option>'+
+        orders.map(order=>'<option value="'+escape(order.number)+'"'+(hint===order.number?' selected':'')+'>'+
+          escape('№'+order.number+' · '+date.format(new Date(order.submitted))+' · '+pickupStatuses[order.stage])+'</option>').join('')+
+        '</select></div><p class="error" role="status" hidden></p><div class="form-actions">'+
+        button('Подтвердить привязку',{type:'submit',className:'primary'})+'</div></form>';
+      const form=target.querySelector('form');
+      form.onsubmit=event=>{
+        event.preventDefault();
+        loading(event.submitter,'Сохранение…',async()=>{
+          try {
+            const [chat,message,position]=entry.key.split(':');
+            await api('/api/pickups/review','POST',{chat,message,position:Number(position),number:form.elements.number.value});
+            if(!form.isConnected||!dialog.open) return;
+            dialog.close();
+            showNotice('Запись добавлена в историю заявки.');
+            onSaved();
+          } catch(error) {displayError(form.querySelector('p.error'),msg(error));}
+        });
+      };
+    } catch(error) {
+      if(target.isConnected) target.textContent=msg(error);
+    }
   }
 
   function confirmRemoval(view,id,number) {
@@ -150,6 +218,9 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
     const step = status(item);
     const next = instructions[step];
     const rows = historyRows(item);
+    const received=rows.find(row=>row.stage===2);
+    const progress='<ol class="pickup-progress" aria-label="Стадии заявки">'+pickupStatuses.map((label,index)=>
+      '<li'+(index===step?' aria-current="step"':'')+'>'+label+(index===step?' <small>Текущий этап</small>':'')+'</li>').join('')+'</ol>';
     const stepFields = [
       () => field('quantity','Фактическое количество','',{required:true,max:19}) +
         field('unit','Единица измерения','шт.',{required:true,max:28}),
@@ -169,7 +240,9 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       '<dl class="pickup-details"><dt>Клиент</dt><dd>' + escape(item.client_name) +
       '</dd><dt>Место забора</dt><dd>' + escape(item.address) +
       '</dd><dt>Контактный номер</dt><dd>' + escape(item.phone) +
-      '</dd><dt>Статус</dt><dd>' + pickupStatuses[step] + '</dd></dl><p>' + escape(price) + '</p>' + priceControls +
+      '</dd><dt>Текущий этап</dt><dd>' + pickupStatuses[step] + '</dd></dl>' + progress +
+      (received?'<p><strong>Фактическая приёмка</strong> · '+escape(time.format(new Date(received.confirmed)))+' · '+
+        escape(pickupQuantity(received.data.quantity)+' '+item.unit)+'</p>':'')+'<p>' + escape(price) + '</p>' + priceControls +
       (item.file_name ? '<p><a class="btn" href="/api/pickups/' + escape(item.id) + '/file" download>Скачать накладную</a> <span>' +
       escape(item.file_name) + '</span></p>' : '<p class="muted">Накладная не приложена.</p>') +
       (next ? '<div id="pickup-next"><p class="muted">' + next[1] + '</p><div class="form-actions">' +
@@ -294,5 +367,5 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       if (pending.isConnected && dialog.open) displayError(pending,msg(error));
     });
   }
-  return { render, invite };
+  return { render, invite, reviewRecord };
 }

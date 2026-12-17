@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Router, json } from 'express';
 import { authenticate, sessionKey } from './auth.js';
 import { databaseBinding, transaction } from './database.js';
-import { clientHistory,validHistoryPage } from './client-history.js';
+import { clientHistory,validHistoryPage,pendingHistory,linkHistory } from './client-history.js';
 import { OWNER } from '../telegram/command.mjs';
 import { pickupAmount, pickupFileBytes } from '../telegram/pickup-fields.mjs';
 
@@ -122,6 +122,30 @@ export function mountPickupSite(app, getDatabase) {
       409: 'Telegram клиента уже привязан.',
     }[result]);
     res.status(201).json({ url: 'https://t.me/' + name + '?start=p_' + secret });
+  });
+  router.get('/review',async (req,res)=>{
+    if (!req.canManagePickup) return fail(res,403,'Проверка записей доступна руководству.');
+    const page=Number(req.query.page ?? 0);
+    if (!validHistoryPage(page)) return fail(res,400,'Неверная страница.');
+    res.json(await pendingHistory(req.pickupDb,page));
+  });
+  router.get('/review/:id/orders',async (req,res)=>{
+    if (!req.canManagePickup) return fail(res,403,'Проверка записей доступна руководству.');
+    if (!valid(req.params.id,uuid)) return fail(res,400,'Неверный клиент.');
+    const {rows}=await req.pickupDb.query(
+      'SELECT number,submitted,'+latestStage+' FROM pickups p WHERE client_id=$1 AND number IS NOT NULL ORDER BY number DESC',[req.params.id]);
+    res.json(rows);
+  });
+  router.post('/review',async (req,res)=>{
+    if (!req.canManagePickup) return fail(res,403,'Проверка записей доступна руководству.');
+    const {chat,message,position,number}=req.body ?? {};
+    if (![chat,message,number].every(id=>valid(id,idPattern))||!Number.isInteger(position)||position<0||position>11) {
+      return fail(res,400,'Выберите заявку.');
+    }
+    if (!await linkHistory(req.pickupDb,{chat,message,position,number})) {
+      return fail(res,409,'Запись уже проверена или заявка не относится к этому клиенту.');
+    }
+    res.json({ok:true});
   });
   router.get('/clients/:id/history',async (req,res)=>{
     const page=Number(req.query.page ?? 0);

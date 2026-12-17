@@ -27,6 +27,10 @@ export function createChatHistory({telegram,site,download}) {
     if (!result.entries.some(entry=>entry.kind!=='opening')||!await business(connection)) return;
     const displayName=[msg.chat.first_name,msg.chat.last_name].filter(Boolean).join(' ').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,160);
     const label=msg.chat.username?'@'+msg.chat.username:displayName||'Telegram ID '+chat;
+    if (result.entries.every(entry=>entry.kind==='planned'||entry.kind==='opening')) {
+      const current=await api('/status',chat).catch(()=>null);
+      if (current?.consent!=='ready'||current.connection_id!==connection) return;
+    }
     const observed=await api('/observe',chat,{label,displayName,connection});
     if (observed.prompt) {
       examples.set(chat,result);
