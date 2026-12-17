@@ -496,8 +496,8 @@ dialog.addEventListener('close',()=>{
 let backdropPointer=false;
 dialog.addEventListener('pointerdown',event=>{backdropPointer=event.target===dialog;});
 dialog.addEventListener('click',event=>{if(backdropPointer && event.target===dialog) dialog.close();});
-function clientRemoveButton(item) {
-  return '<button type="button" class="icon-btn client-remove" title="Удалить клиента" data-remove-client="'+item.id+'" aria-label="Удалить клиента '+escape(item.name)+'">'+icons.close+'</button>';
+function clientRemoveButton(item,showText=false) {
+  return '<button type="button" class="'+(showText?'btn':'icon-btn')+' client-remove" title="Удалить клиента" data-remove-client="'+item.id+'" aria-label="Удалить клиента '+escape(item.name)+'">'+(showText?'Удалить':icons.close)+'</button>';
 }
 function confirmClientDeletion(item,onDeleted,onCancel=()=>dialog.close()) {
   openDialog('Удалить клиента?', '<p class="muted">Клиент «'+escape(item.name)+'» будет удалён из списка. Выпущенные документы останутся в истории.</p>'+
@@ -718,7 +718,7 @@ function renderClients() {
     body.innerHTML=clients.length?clients.map(item=>'<tr><td>'+escape(item.name)+(item.demo?' <small class="muted">· Пример</small>':'')+
       '</td><td class="num">'+escape(item.inn)+'</td><td class="num">'+escape(item.code || '—')+
       '</td><td><div class="client-row-actions"><button type="button" class="btn" data-edit="'+item.id+'">Редактировать</button>'+
-      clientRemoveButton(item)+'</div></td></tr>').join(''):
+      clientRemoveButton(item,true)+'</div></td></tr>').join(''):
       '<tr><td colspan="4" class="empty">'+(query?'Клиент не найден.':'Клиентов пока нет.')+'</td></tr>';
   }
   input.oninput=filter;

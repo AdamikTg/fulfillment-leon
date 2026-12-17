@@ -630,6 +630,7 @@ test('удаление клиента из раздела и из чернови
     expect(edge.right).toBeGreaterThanOrEqual(0);
     expect(edge.right).toBeLessThanOrEqual(8);
     expect(edge.gap).toBe(4);
+    await expect(actionRow.getByRole('button',{name:'Удалить клиента '+first.name,exact:true})).toHaveText('Удалить');
   }
   await page.getByRole('button',{name:'Удалить клиента '+first.name,exact:true}).click();
   await expect(page.getByRole('dialog',{name:'Удалить клиента?'})).toContainText(first.name);
