@@ -18,12 +18,14 @@ const deliveryText = row => row.delivery === 'failed' ?
 
 export function createPickupView({ api, dialog, openDialog, escape, field, button, displayError, msg, loading, showNotice, getClients }) {
   async function render(view, canManage) {
+    const columns=canManage?6:5;
     view.innerHTML = '<section class="subpage" aria-label="Заявки на забор">' +
       (canManage ? '<div class="form-actions">' + button('Добавить забор',{id:'pickup-create',className:'primary'}) + '</div>' : '') +
       '<p class="muted">Откройте заявку и нажмите кнопку следующего этапа. После подтверждения клиент увидит обновление в Telegram.</p>' +
       '<div class="table-viewport" tabindex="0" role="region" aria-label="Таблица заявок"><table class="list pickup-list">' +
-      '<thead><tr><th>Номер</th><th>Клиент</th><th>Дата</th><th>Место забора</th><th>Статус</th></tr></thead>' +
-      '<tbody><tr><td class="empty" colspan="5">Загрузка…</td></tr></tbody></table></div>' +
+      '<thead><tr><th>Номер</th><th>Клиент</th><th>Дата</th><th>Место забора</th><th>Статус</th>' +
+      (canManage?'<th class="pickup-actions">Действие</th>':'') + '</tr></thead>' +
+      '<tbody><tr><td class="empty" colspan="'+columns+'">Загрузка…</td></tr></tbody></table></div>' +
       '<p class="error" role="status" hidden></p></section>';
     const create = view.querySelector('#pickup-create');
     if (create) create.onclick = () => createDialog(view);
@@ -35,13 +37,17 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         '<tr><td><button class="btn" type="button" data-pickup="' + escape(item.id) + '">№' + escape(item.number) +
         '</button></td><td>' + escape(item.client_name) + '</td><td class="num">' + date.format(new Date(item.submitted)) +
         '</td><td>' + escape(item.address) + '</td><td>' + pickupStatuses[status(item)] +
-        (item.delivery === 'failed' || item.failed_stage ? '<br><span class="error">Уведомление не доставлено</span>' : '') + '</td></tr>').join('') :
-        '<tr><td colspan="5" class="empty">Заявок на забор пока нет.</td></tr>';
+        (item.delivery === 'failed' || item.failed_stage ? '<br><span class="error">Уведомление не доставлено</span>' : '') + '</td>' +
+        (canManage?'<td class="pickup-actions"><button class="btn" type="button" data-pickup-remove="'+escape(item.id)+
+          '" data-number="'+escape(item.number)+'" aria-label="Удалить заявку №'+escape(item.number)+'">Удалить</button></td>':'') + '</tr>').join('') :
+        '<tr><td colspan="'+columns+'" class="empty">Заявок на забор пока нет.</td></tr>';
     } catch (error) {
       body.replaceChildren();
       displayError(view.querySelector('p.error'), msg(error));
     }
     body.onclick = event => {
+      const remove=event.target.closest('[data-pickup-remove]');
+      if (canManage && remove) return confirmRemoval(view,remove.dataset.pickupRemove,remove.dataset.number);
       const trigger = event.target.closest('[data-pickup]');
       if (!trigger) return;
       openDialog('Заявка на забор', '<p id="pickup-loading" role="status">Загрузка…</p>');
@@ -52,6 +58,25 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         if (dialog.open && pending.isConnected) displayError(pending, msg(error));
       });
     };
+  }
+
+  function confirmRemoval(view,id,number) {
+    openDialog('Удалить заявку №'+escape(number)+'?', '<p>Заявка, её этапы и приложенная накладная будут удалены.</p>'+
+      '<p class="error" role="status" hidden></p><div class="form-actions">'+
+      button('Отмена',{id:'pickup-cancel-remove'})+button('Удалить',{id:'pickup-confirm-remove',className:'danger'})+'</div>');
+    const cancel=dialog.querySelector('#pickup-cancel-remove');
+    const confirm=dialog.querySelector('#pickup-confirm-remove');
+    const error=dialog.querySelector('p.error');
+    cancel.onclick=()=>dialog.close();
+    cancel.focus();
+    confirm.onclick=()=>loading(confirm,'Удаление…',async()=>{
+      try {
+        await api('/api/pickups/'+id+'/remove','POST');
+        if (dialog.open && confirm.isConnected) dialog.close();
+        showNotice('Заявка №'+number+' удалена.');
+        if (view.isConnected) void render(view,true);
+      } catch (problem) {displayError(error,msg(problem));}
+    });
   }
 
   function createDialog(view) {

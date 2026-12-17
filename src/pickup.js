@@ -155,6 +155,13 @@ export function mountPickupSite(app, getDatabase) {
     if (!item) return fail(res, 404, 'Заявка не найдена.');
     res.json(item);
   });
+  router.post('/:id/remove', async (req, res) => {
+    if (!req.canManagePickup) return fail(res, 403, 'Удалять заявки может только руководство.');
+    if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
+    const {rowCount}=await req.pickupDb.query('DELETE FROM pickups WHERE id=$1 AND number IS NOT NULL',[req.params.id]);
+    if (!rowCount) return fail(res, 404, 'Заявка уже удалена или не найдена.');
+    res.json({ok:true});
+  });
   router.post('/:id/collect', collectPickup);
   router.post('/:id/stage', advancePickup);
   router.use((_req, res) => fail(res, 404, 'Адрес не найден.'));

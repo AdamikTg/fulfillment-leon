@@ -201,6 +201,11 @@ test('забор от приглашения до уведомления с Post
     await bot.notify();
     assert.equal(last().chat_id,first);
     assert.match(last().text,/забрали 2 коробки/);
+    await json(staff('/'+manual.id+'/remove',{role:'management'}),403);
+    await json(management('/'+manual.id+'/remove',{}));
+    await json(staff('/'+manual.id),404);
+    await json(management('/'+manual.id+'/remove',{}),404);
+    assert.ok((await pool.query('SELECT id FROM clients WHERE id=$1',[manualClient])).rowCount);
     assert.equal((await pool.query('SELECT id FROM documents')).rowCount,0);
   } finally {
     await new Promise(resolve => server ? server.close(resolve) : resolve());
