@@ -1,4 +1,6 @@
 import { createPickupView } from './pickup.js';
+import { describeHistory } from '../telegram/client-history.mjs';
+import { historySource } from '../telegram/history-import.mjs';
 import { createCatalog } from './catalog.js';
 import { navigationMarkup, bindNavigation } from './navigation.js';
 import { clean, columns, dateText, emptyRow, hasPosition, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
@@ -567,11 +569,12 @@ function clientDialog(item,fromEditor=false) {
     Object.entries(clientFields).map(([key,label])=>field(key,label,item?.[key],{prefix:'client-',numeric:key==='inn'||key==='kpp',
       className:key==='name'||key==='address'?'full':'',max:{name:120,inn:12,kpp:9,code:35,address:210}[key]})).join('')+
     '</div><p class="error" role="status" hidden></p><div class="form-actions">'+(fromEditor?button('К списку',{id:'back-to-picker'}):'')+
-    (item && !fromEditor ? button('Пригласить в Telegram',{id:'pickup-invite'}) : '')+
+    (item && !fromEditor ? button('Пригласить в Telegram',{id:'pickup-invite'})+button('История клиента',{id:'client-history'}) : '')+
     button('Сохранить клиента',{type:'submit',className:'primary'})+'</div></form>');
   dialog.querySelector('#back-to-picker')?.addEventListener('click',()=>clientPicker());
   dialog.querySelector('#pickup-invite')?.addEventListener('click',()=>pickups.invite(item));
   const form=dialog.querySelector('form');
+  dialog.querySelector('#client-history')?.addEventListener('click',()=>showClientHistory({...item,...formData(form)}));
   clearFieldOnInput(form);
   form.onsubmit=event=>{
     event.preventDefault();
@@ -590,6 +593,30 @@ function clientDialog(item,fromEditor=false) {
     });
   };
   dialog.querySelector('#client-name').focus();
+}
+
+async function showClientHistory(client,page=0) {
+  openDialog('История клиента','<p>'+escape(client.name)+'</p><div id="client-history-content" role="region" aria-label="Записи истории">Загрузка…</div>'+
+    '<div class="form-actions">'+button('К карточке',{id:'history-back'})+'</div>');
+  dialog.querySelector('#history-back').onclick=()=>clientDialog(client);
+  const content=dialog.querySelector('#client-history-content');
+  try {
+    const history=await api('/api/pickups/clients/'+encodeURIComponent(client.id)+'/history?page='+page);
+    if(!content.isConnected||!dialog.open) return;
+    content.innerHTML=(history.entries.length?'<ol class="pickup-history">'+history.entries.map(entry=>{
+      const row=describeHistory(entry);
+      const link=historySource(row.link);
+      return '<li><time>'+escape(row.date)+'</time> · <strong>'+escape(row.heading)+'</strong><div>'+
+        escape(row.source)+'</div>'+(row.details?'<div>'+escape(row.details)+'</div>':'')+
+        (link?'<a rel="noopener noreferrer" target="_blank" href="'+escape(link)+'">Сообщение в Telegram</a>':'')+'</li>';
+    }).join('')+'</ol>':'<p class="muted">Записей пока нет.</p>')+
+      '<div class="form-actions">'+(page?button('Предыдущие',{id:'history-prev'}):'')+
+      (history.next!==null?button('Следующие',{id:'history-next'}):'')+'</div>';
+    content.querySelector('#history-prev')?.addEventListener('click',()=>showClientHistory(client,page-1));
+    content.querySelector('#history-next')?.addEventListener('click',()=>showClientHistory(client,history.next));
+  } catch(error) {
+    if(content.isConnected) content.textContent=msg(error);
+  }
 }
 
 function requestDownload(blob,filename) {

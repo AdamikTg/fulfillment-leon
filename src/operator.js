@@ -1,7 +1,9 @@
 import { Router, json } from 'express';
 import { OWNER } from '../telegram/command.mjs';
 import { advancePickup, collectPickup, hash, idPattern, latestStage, stageHistory, token, uuid, valid, plain } from './pickup.js';
-import { transaction } from './database.js';
+import { databaseBinding,transaction } from './database.js';
+import { verifyTelegramStaff,telegramStaffVersion } from './auth.js';
+import { clientHistory,validHistoryPage } from './client-history.js';
 
 const target = 'leonpacha01';
 const deny = res => res.status(403).json({error:'Действие недоступно.'});
@@ -53,10 +55,28 @@ export function operatorRouter(getDatabase) {
     res.json({ok:true});
   });
 
+  router.post('/login',async (req,res)=>{
+    const {senderId,password}=req.body;
+    const env={...process.env,DB:databaseBinding(req.pickupDb)};
+    const auth=await verifyTelegramStaff(password,env,senderId);
+    if (!auth.version) return res.sendStatus(auth.status);
+    await req.pickupDb.query(`INSERT INTO pickup_employee_sessions VALUES ($1,$2,now()+interval '14 days')
+      ON CONFLICT (telegram_id) DO UPDATE SET auth_version=excluded.auth_version,expires=excluded.expires`,[senderId,auth.version]);
+    res.json({ok:true});
+  });
+  router.post('/logout',async (req,res)=>{
+    await req.pickupDb.query('DELETE FROM pickup_employee_sessions WHERE telegram_id=$1',[req.body.senderId]);
+    res.json({ok:true});
+  });
+
   router.use(async (req,res,next) => {
     const {rows:[operator]} = await req.pickupDb.query('SELECT telegram_id FROM pickup_operator WHERE singleton');
-    const allowed = req.owner || operator?.telegram_id === req.body.senderId;
-    if (req.path === '/access') return res.json({allowed,owner:req.owner});
+    req.canInvite=req.owner || operator?.telegram_id===req.body.senderId;
+    const version=req.canInvite?null:await telegramStaffVersion(process.env);
+    const allowed=req.canInvite || Boolean(version && (await req.pickupDb.query(
+      'SELECT 1 FROM pickup_employee_sessions WHERE telegram_id=$1 AND auth_version=$2 AND expires>now()',
+      [req.body.senderId,version])).rowCount);
+    if (req.path === '/access') return res.json({allowed,owner:req.owner,canInvite:req.canInvite,employee:allowed&&!req.canInvite});
     if (!allowed) return deny(res);
     next();
   });
@@ -79,13 +99,31 @@ export function operatorRouter(getDatabase) {
   router.post('/clients',async (req,res) => {
     const query = plain(req.body.query,150);
     if (!query) return res.sendStatus(400);
+    const inviteOnly=req.body.inviteOnly===true;
+    if (inviteOnly && !req.canInvite) return deny(res);
     const {rows} = await req.pickupDb.query(`
       SELECT c.id,c.name,c.inn FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id
-      WHERE p.client_id IS NULL AND (position(lower($1) in lower(c.name))>0 OR c.inn=$1)
-      ORDER BY c.name,c.id LIMIT 9`,[query]);
+      WHERE (NOT $2::boolean OR p.client_id IS NULL) AND (position(lower($1) in lower(c.name))>0 OR c.inn=$1)
+      ORDER BY c.name,c.id LIMIT 9`,[query,inviteOnly]);
     res.json({clients:rows.slice(0,8),more:rows.length>8});
   });
+  router.post('/client-orders',async (req,res)=>{
+    const {clientId,before=null}=req.body;
+    if (!valid(clientId,uuid) || (before!==null&&!valid(before,idPattern))) return res.sendStatus(400);
+    const {rows:[client]}=await req.pickupDb.query('SELECT name FROM clients WHERE id=$1',[clientId]);
+    if (!client) return missing(res);
+    const {rows}=await req.pickupDb.query('SELECT * FROM ('+page+' AND p.client_id=$1) items WHERE stage<4 AND ($2::bigint IS NULL OR number<$2) ORDER BY number DESC LIMIT 9',[clientId,before]);
+    res.json({name:client.name,orders:rows.slice(0,8),before:rows.length>8?rows[7].number:null});
+  });
+  router.post('/client-history',async (req,res)=>{
+    const {clientId,page=0}=req.body;
+    if (!valid(clientId,uuid)||!validHistoryPage(page)) return res.sendStatus(400);
+    const history=await clientHistory(req.pickupDb,clientId,page);
+    if (!history) return missing(res);
+    res.json(history);
+  });
   router.post('/invite',async (req,res) => {
+    if (!req.canInvite) return deny(res);
     if (!valid(req.body.clientId,uuid)) return missing(res);
     const name=process.env.PICKUP_BOT_USERNAME;
     if (!valid(name,/^[A-Za-z0-9_]{5,32}$/)) return res.status(503).json({error:'Имя бота не настроено.'});

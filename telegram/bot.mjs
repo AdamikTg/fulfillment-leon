@@ -134,7 +134,9 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
       return;
     }
     if (chat.type === 'private') {
-      if (command.name === 'start') return welcome(chat.id);
+      if (command.name === 'start') return operator ? send(chat.id,
+        'Фулфилмент. Сотрудники могут обновлять статусы заявок здесь.',
+        [[button('Я сотрудник','work:login')],[button('📖 Инструкция','instructions')]]) : welcome(chat.id);
       return send(chat.id, command.name === 'help' ? HELP : 'Команда /schet работает в рабочей группе. Инструкция доступна по /help.');
     }
     if (!isGroup(chat)) return;

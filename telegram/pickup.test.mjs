@@ -148,7 +148,8 @@ test('забор от приглашения до уведомления с Post
     await click(second,'pickup:detail:'+item.id);
     assert.equal(last().text,'Заявка не найдена.');
     await click(first,'pickup:detail:'+item.id);
-    assert.match(last().text,/Отгрузили[\s\S]*Две коробки не поступили[\s\S]*Упаковали[\s\S]*FAKE-104/);
+    assert.match(last().text,/Отгрузили[\s\S]*Упаковали[\s\S]*FAKE-104/);
+    assert.doesNotMatch(last().text,/Две коробки не поступили/);
     await json(setStage({stage:4,destination:'Повтор'}),409);
     await click(second,'pickup:new');
     await msg(second,'Тестовое место Б');

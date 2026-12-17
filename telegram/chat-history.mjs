@@ -8,6 +8,7 @@ const confirm=(step,chat)=>[[key('✅ Да',step+'y:'+chat),key('Нет',step+'n
 
 export function createChatHistory({telegram,site,download}) {
   let reply;
+  const examples=new Map();
   const api=(path,chat,data={})=>site('/history'+path,{...data,chat,senderId:OWNER});
   const send=(text,keys,force)=>telegram('sendMessage',{
     chat_id:OWNER,text,...(force?{reply_markup:{force_reply:true,selective:true}}:keys?{reply_markup:{inline_keyboard:keys}}:{}),
@@ -21,24 +22,27 @@ export function createChatHistory({telegram,site,download}) {
     const chat=String(msg.chat?.id);
     const connection=msg.business_connection_id;
     if (msg.chat?.type!=='private'||chat===OWNER||msg.from?.is_bot||String(msg.from?.id)!==chat&&String(msg.from?.id)!==OWNER) return;
-    if (!await business(connection)) return;
+    if (msg.forward_origin) return;
+    const result=historyMessage({id:msg.message_id,text:msg.text||msg.caption,unix:msg.date,media:msg.document||msg.photo});
+    if (!result.entries.some(entry=>entry.kind!=='opening')||!await business(connection)) return;
     const displayName=[msg.chat.first_name,msg.chat.last_name].filter(Boolean).join(' ').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,160);
     const label=msg.chat.username?'@'+msg.chat.username:displayName||'Telegram ID '+chat;
-    if (String(msg.from.id)===OWNER) {
-      const current=await api('/status',chat).catch(()=>null);
-      if (current?.consent!=='ready'||current.connection_id!==connection) return;
-    }
     const observed=await api('/observe',chat,{label,displayName,connection});
     if (observed.prompt) {
-      await send('👤 '+label+' ваш клиент?',confirm('client',chat));
-    } else if (observed.consent==='ready' && !msg.forward_origin) {
-      const result=historyMessage({id:msg.message_id,text:msg.text||msg.caption,unix:msg.date,media:msg.document||msg.photo});
-      if (result.entries.length||result.gap) {
-        const messages=result.entries.length?[{id:result.id,entries:result.entries}]:[];
-        await api('/draft',chat,{connection,messages,gap:result.gap});
+      examples.set(chat,result);
+      if (examples.size>20) examples.delete(examples.keys().next().value);
+      await send('👤 Это ваш клиент? '+label+'\nПример: «'+result.entries.find(entry=>entry.kind!=='opening').excerpt+'»',confirm('client',chat));
+    } else if (observed.consent==='ready') {
+      const saved=await saveEvidence(chat,connection,result);
+      if (saved.added && saved.attached<result.entries.filter(entry=>entry.kind!=='opening').length) {
+        await send('📥 Есть черновик из чата '+label+'. Выберите заявку для привязки.',
+          [[key('Открыть черновики','report:'+chat+':0')]]);
       }
     }
   }
+
+  const saveEvidence=(chat,connection,result)=>api('/draft',chat,{connection,
+    messages:[{id:result.id,entries:result.entries}],gap:result.gap});
 
   async function candidates(chat,query) {
     const {clients,more}=await api('/candidates',chat,query?{query}:{});
@@ -64,17 +68,18 @@ export function createChatHistory({telegram,site,download}) {
     }
     const result=summarizeHistory(evidence,gap);
     const pages=[];
-    for (const line of result.lines) {
-      if (!pages.length || pages.at(-1).length+line.length>3200) pages.push(line);
-      else pages[pages.length-1]+='\n\n'+line;
-    }
-    const links=[...(page>0?[[key('⬅️ Предыдущая','report:'+chat+':'+(page-1))]]:[]),
+    for (let i=0;i<result.lines.length;i+=6) pages.push(result.lines.slice(i,i+6));
+    const items=result.items.slice(page*6,page*6+6);
+    const bind=items.flatMap((item,i)=>item.linked||item.kind==='opening'?[]:
+      [[key('🔗 Привязать запись '+(i+1),'bind:'+chat+':'+item.id+':'+item.position)]]);
+    const links=[...bind,...(page>0?[[key('⬅️ Предыдущая','report:'+chat+':'+(page-1))]]:[]),
       ...(page<pages.length-1?[[key('➡️ Следующие записи','report:'+chat+':'+(page+1))]]:[]),
       [key('📥 Загрузить JSON','file:'+chat)],...ownerMenu];
     if (!page) await send((name+'\n\n'+result.summary).slice(0,3900),pages.length?undefined:links);
-    if (pages.length) await send((page+1)+'/'+pages.length+'\n\n'+(pages[page]||''),links);
+    if (pages.length) await send((page+1)+'/'+pages.length+'\n\n'+(pages[page]||[]).map((line,i)=>
+      (i+1)+'. '+line+(items[i].linked?'\nИз переписки · заявка №'+items[i].linked:'\nЧерновик')).join('\n\n'),links);
   }
-  async function action(kind,chat,extra) {
+  async function action(kind,chat,extra,index,number) {
     if (kind==='menu') {
       const {chats}=await api('/list',OWNER);
       return send('📥 Импорт истории\n'+(chats.length?'Выберите чат.':'Подключите в «Автоматизациях» Telegram только выбранный чат.'),
@@ -83,19 +88,20 @@ export function createChatHistory({telegram,site,download}) {
     const record=await api('/status',chat);
     if (!await business(record.connection_id)) return send('Доступ к этому чату отключён.');
     if (kind==='chat') {
-      if (record.consent==='asked') return send('👤 '+record.label+' ваш клиент?',confirm('client',chat));
+      if (record.consent==='asked') return send('👤 Это ваш клиент? '+record.label,confirm('client',chat));
       if (record.consent==='select') return candidates(chat);
-      if (record.consent==='verify') return send('📥 Загрузить поставки и историю этого клиента?',confirm('load',chat));
+      if (record.consent==='verify') return send('📥 Загрузить поставки и историю в «Забор товара»?',confirm('load',chat));
       if (record.consent==='ready') return report(chat);
     }
     if (kind==='clienty'||kind==='clientn') {
       await api('/answer',chat,{step:'asked',accept:kind==='clienty'});
       if (kind==='clienty') return candidates(chat);
+      examples.delete(chat);
       return send('Чат пропущен. Переписка не сохранена.');
     }
     if (kind==='pick') {
       const client=await api('/select',chat,{clientId:extra});
-      return send('📥 Загрузить поставки и историю этого клиента?\n'+client.name,confirm('load',chat));
+      return send('📥 Загрузить поставки и историю в «Забор товара»?\n'+client.name,confirm('load',chat));
     }
     if (kind==='search') {
       const sent=await send('🔎 Ответьте точным названием или ИНН клиента.',null,true);
@@ -104,8 +110,29 @@ export function createChatHistory({telegram,site,download}) {
     }
     if (kind==='loady'||kind==='loadn') {
       await api('/answer',chat,{step:'verify',accept:kind==='loady'});
-      if (kind==='loady') return filePrompt(chat);
+      const sample=examples.get(chat);
+      examples.delete(chat);
+      if (kind==='loady') {
+        if (sample) await saveEvidence(chat,record.connection_id,sample);
+        if (sample) await report(chat);
+        return filePrompt(chat);
+      }
       return send('Импорт отменён. Переписка не сохранена.');
+    }
+    if (kind==='bind') {
+      const {orders}=await api('/orders',chat,{message:extra,position:Number(index)});
+      return send('🔗 Выберите заявку клиента.',[...orders.map(item=>
+        [key('№'+item.number,'put:'+chat+':'+extra+':'+index+':'+item.number)]),
+        [key('Указать номер','number:'+chat+':'+extra+':'+index)]]);
+    }
+    if (kind==='number') {
+      const sent=await send('Ответьте номером заявки этого клиента.',null,true);
+      reply={chat,kind:'number',record:extra,position:Number(index),message:sent?.message_id,expires:Date.now()+300_000};
+      return;
+    }
+    if (kind==='put') {
+      await api('/link-record',chat,{message:extra,position:Number(index),number});
+      return report(chat);
     }
     if (kind==='file') return filePrompt(chat);
     if (kind==='report' && /^\d{1,4}$/.test(extra)) return report(chat,Number(extra));
@@ -154,7 +181,13 @@ export function createChatHistory({telegram,site,download}) {
     try {
       if (callback) await action(...query.data.split(':').slice(1));
       else if (current.kind==='file') await importFile(message,current);
-      else if (message.text) await candidates(current.chat,message.text.trim());
+      else if (current.kind==='number' && message.text) {
+        const record=await api('/status',current.chat);
+        if (!await business(record.connection_id)) return true;
+        await api('/link-record',current.chat,{message:current.record,position:current.position,number:message.text.trim().replace(/^№\s*/,'')});
+        reply=undefined;
+        await report(current.chat);
+      } else if (message.text) await candidates(current.chat,message.text.trim());
     } catch { await send('Действие недоступно или подтверждение устарело. Откройте «Подключённые чаты».',ownerMenu); }
     return true;
   };

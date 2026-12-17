@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Router, json } from 'express';
 import { authenticate, sessionKey } from './auth.js';
 import { databaseBinding, transaction } from './database.js';
+import { clientHistory,validHistoryPage } from './client-history.js';
 import { OWNER } from '../telegram/command.mjs';
 import { pickupAmount, pickupFileBytes } from '../telegram/pickup-fields.mjs';
 
@@ -122,6 +123,13 @@ export function mountPickupSite(app, getDatabase) {
     }[result]);
     res.status(201).json({ url: 'https://t.me/' + name + '?start=p_' + secret });
   });
+  router.get('/clients/:id/history',async (req,res)=>{
+    const page=Number(req.query.page ?? 0);
+    if (!valid(req.params.id,uuid) || !validHistoryPage(page)) return fail(res,400,'Неверный запрос.');
+    const history=await clientHistory(req.pickupDb,req.params.id,page);
+    if (!history) return fail(res,404,'Клиент не найден.');
+    res.json(history);
+  });
   router.get('/:id/file', async (req, res) => {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Накладная не найдена.');
     const { rows: [item] } = await req.pickupDb.query(
@@ -157,16 +165,18 @@ export async function collectPickup(req, res) {
     const quantity = pickupAmount(req.body?.quantity);
     const unit = plain(req.body?.unit, 28);
     if (!quantity || !unit) return fail(res, 422, 'Введите фактическое количество больше нуля и единицу измерения.');
+    const comment=plain(req.body?.comment,350);
+    if (req.body?.comment && !comment) return fail(res,422,'Сократите комментарий до 350 символов в одну строку.');
     const result = await req.pickupDb.query(
-      "UPDATE pickups SET collected=now(),quantity=$1,unit=$2,delivery=CASE WHEN telegram_id IS NOT NULL THEN 'pending' END WHERE id=$3 AND number IS NOT NULL AND collected IS NULL RETURNING " + fields,
-      [quantity, unit, req.params.id]);
+      "UPDATE pickups SET collected=now(),quantity=$1,unit=$2,collected_comment=$4,delivery=CASE WHEN telegram_id IS NOT NULL THEN 'pending' END WHERE id=$3 AND number IS NOT NULL AND collected IS NULL RETURNING " + fields,
+      [quantity, unit, req.params.id,comment||null]);
     if (!result.rowCount) return fail(res, 409, 'Заявка уже подтверждена или не найдена.');
     res.json(result.rows[0]);
 }
 
 export async function advancePickup(req, res) {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
-    const { stage, quantity, reason, work, destination, tracking } = req.body ?? {};
+    const { stage, quantity, reason, work, destination, tracking, comment } = req.body ?? {};
     let data;
     if (stage === 2) {
       data = { quantity: pickupAmount(quantity,true), reason: plain(reason,350) };
@@ -180,6 +190,9 @@ export async function advancePickup(req, res) {
       if (!data.destination || (tracking && !data.tracking)) return fail(res, 422, 'Проверьте место отгрузки и трек-номер.');
     } else return fail(res, 422, 'Неверный этап.');
 
+    const note=plain(comment,350);
+    if (comment && !note) return fail(res,422,'Сократите комментарий до 350 символов в одну строку.');
+    if (note) data.comment=note;
     const saved = await transaction(req.pickupDb, async client => {
       const { rows: [pickup] } = await client.query(
         'SELECT collected,telegram_id FROM pickups WHERE id=$1 AND number IS NOT NULL FOR UPDATE', [req.params.id]);
@@ -292,6 +305,10 @@ export function pickupBotRouter(getDatabase) {
       'SELECT ' + listing + ',' + latestStage + ',' + stageHistory + ' FROM pickups p WHERE telegram_id=$1 AND client_id=$2 AND id=$3 AND number IS NOT NULL',
       [telegramId,req.pickupClient.id,id]);
     if (!order) return fail(res, 404, 'Заявка не найдена.');
+    for (const step of order.stages) {
+      delete step.data.comment;
+      delete step.data.reason;
+    }
     res.json({ order });
   });
   router.post('/start', async (req, res) => {

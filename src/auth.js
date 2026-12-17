@@ -92,6 +92,17 @@ async function replacePassword(db,current,hash) {
   const result=await db.prepare("INSERT INTO settings VALUES ('password', ?) ON CONFLICT(key) DO NOTHING").bind(hash).run();
   return result.meta.changes===1;
 }
+export async function verifyTelegramStaff(password,env,telegramId) {
+  if (!rolesReady(env)) return {status:503};
+  const key='telegram-staff:'+await digest(telegramId);
+  if (await countAttempt(env.DB,key,900)>5) return {status:429};
+  if (await countAttempt(env.DB,'telegram-staff:total',900)>40) return {status:429};
+  if (!await verify(password,env.STAFF_PASSWORD_HASH) || await verify(password,env.MANAGEMENT_PASSWORD_HASH)) return {status:401};
+  await env.DB.prepare('DELETE FROM attempts WHERE key = ?').bind(key).run();
+  return {version:await telegramStaffVersion(env)};
+}
+export const telegramStaffVersion = env => rolesReady(env) ? digest('role:staff:'+env.STAFF_PASSWORD_HASH) : null;
+
 const waitMessage='Слишком много попыток. Попробуйте через 15 минут.';
 
 export async function handleAuth(path,request,env,body) {

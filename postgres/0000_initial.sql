@@ -154,4 +154,21 @@ CREATE TABLE IF NOT EXISTS pickup_history_evidence (
   PRIMARY KEY (chat_id,message_id)
 );
 
+ALTER TABLE pickups ADD COLUMN IF NOT EXISTS collected_comment TEXT;
+CREATE INDEX IF NOT EXISTS pickups_client_history ON pickups (client_id,number) WHERE number IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS pickup_employee_sessions (
+  telegram_id BIGINT PRIMARY KEY,
+  auth_version TEXT NOT NULL,
+  expires TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pickup_history_links (
+  chat_id BIGINT NOT NULL,
+  message_id BIGINT NOT NULL,
+  position SMALLINT NOT NULL CHECK (position BETWEEN 0 AND 11),
+  pickup_id UUID NOT NULL REFERENCES pickups(id) ON DELETE CASCADE,
+  PRIMARY KEY (chat_id,message_id,position),
+  FOREIGN KEY (chat_id,message_id) REFERENCES pickup_history_evidence(chat_id,message_id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS pickups_pending_notice ON pickups (number) WHERE delivery='pending';

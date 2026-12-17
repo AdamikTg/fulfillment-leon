@@ -2,7 +2,8 @@ import { parseCommand } from './command.mjs';
 import { pickupFileBytes, pickupQuantity as compactQty, pickupStatuses } from './pickup-fields.mjs';
 
 const menu = [[{ text: '📦 Заказать забор', callback_data: 'pickup:new' }],
-  [{ text: '📋 Мои заявки', callback_data: 'pickup:mine' }]];
+  [{ text: '📋 Мои заявки', callback_data: 'pickup:mine' }],
+  [{text:'Я сотрудник',callback_data:'work:login'}]];
 const currentStage = row => row.stage ?? (row.collected ? 1 : 0);
 function stageMessage(step, quantity, unit) {
   const data = step.data;
