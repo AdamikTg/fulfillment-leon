@@ -578,16 +578,25 @@ function clientDialog(item,fromEditor=false) {
   clearFieldOnInput(form);
   form.onsubmit=event=>{
     event.preventDefault();
-    loading(event.submitter,'Сохранение…',async()=>{
+    const values=formData(form);
+    const error=form.querySelector('p.error');
+    const invalidInn=!/^\d{10}(?:\d{2})?$/.test(clean(values.inn));
+    setFormErrors(form,invalidInn?{inn:'Введите 10 или 12 цифр ИНН.'}:{});
+    displayError(error,'');
+    if(invalidInn) {
+      form.elements.inn.focus();
+      return;
+    }
+    loading(event.submitter || form.querySelector('button[type="submit"]'),'Сохранение…',async()=>{
       try {
-        const saved=await api('/api/clients','POST',{id:item?.id,...formData(form)});
+        const saved=await api('/api/clients','POST',{id:item?.id,...values});
         desk.clients=[...desk.clients.filter(client=>client.id!==saved.id),saved].sort((a,b)=>a.name.localeCompare(b.name,'ru'));
         if(fromEditor) selectClient(saved.id);
         else {dialog.close();renderClients();}
         showNotice('Клиент сохранён.');
       } catch(problem) {
         setFormErrors(form,problem.fields || {});
-        displayError(form.querySelector('p.error'),msg(problem));
+        displayError(error,problem instanceof TypeError?'Не удалось связаться с сервером. Проверьте подключение и повторите.':msg(problem));
         form.querySelector('[aria-invalid="true"]')?.focus();
       }
     });

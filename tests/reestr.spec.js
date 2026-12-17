@@ -201,6 +201,11 @@ test('счёт, акт, вёрстка, история, одновременны
   await page.locator('#clientId').click();
   await page.getByRole('button',{name:'Добавить клиента'}).click();
   await page.locator('#client-name').fill('ООО «Демо Север»');
+  await page.locator('#client-inn').fill('2222');
+  await page.getByRole('button',{name:'Сохранить клиента'}).click();
+  await expect(page.getByText('Введите 10 или 12 цифр ИНН.',{exact:true})).toBeVisible();
+  await expect(page.locator('#client-inn')).toBeFocused();
+  await expect(page.getByRole('button',{name:'Сохранить клиента'})).toBeEnabled();
   await page.locator('#client-inn').fill('0000000002');
   await page.getByRole('button',{name:'Сохранить клиента'}).click();
   await expect(page.locator('#client-value')).toHaveText('ООО «Демо Север»');
