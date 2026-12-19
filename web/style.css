@@ -332,8 +332,53 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 .pickup-history time {margin-inline-start:.35em;color:var(--muted)}
 #pickup-collect,#pickup-price,#pickup-create-form {display:grid;gap:12px}
 #pickup-collect[hidden],#pickup-price[hidden] {display:none}
-@media(min-width:768px) and (max-width:880px) {
+@media(min-width:768px) and (max-width:1050px) {
   .topbar {padding-inline:13px;gap:6px}
   .desktop-nav {min-width:0;flex-wrap:wrap;justify-content:center}
   .desktop-nav a {padding-inline:5px}
+}
+
+/* Assistant: real vector mark, without a separate badge behind it. */
+.topbar .assistant-launch {flex:none;margin-inline-start:auto;min-width:44px;min-height:44px;padding:0 9px;border:1px solid transparent;background:transparent;color:var(--ink);gap:8px}
+.assistant-launch span {display:none}
+.assistant-icon {flex:none;display:block;color:var(--accent)}
+@media (min-width:768px) {.topbar .assistant-launch {margin-inline-start:0}}
+@media (min-width:1100px) {
+  .topbar .assistant-launch {background:var(--accent-soft);border-color:#e8cdbf;padding-inline:12px}
+  .assistant-launch span {display:inline}
+}
+@media (max-width:350px) {.topbar {gap:6px}}
+.assistant-panel {position:fixed;inset:12px 12px 12px auto;margin:0;width:min(412px,calc(100% - 24px));height:calc(100dvh - 24px);max-width:100%;max-height:none;border-radius:12px;box-shadow:-7px 0 26px #35221816;overflow:hidden}
+.assistant-panel::backdrop {background:#28201a12}
+.assistant-shell {height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.assistant-head {display:flex;align-items:center;gap:11px;padding:15px 16px;border-bottom:1px solid var(--rule)}
+.assistant-head .muted {font-size:12px;margin-top:3px}
+.assistant-close {margin-inline-start:auto;flex:none;min-width:44px;min-height:44px}
+.assistant-body {overflow:auto;overscroll-behavior:contain;padding:17px 16px;color:var(--ink);font-size:14px;line-height:1.55}
+.assistant-options {display:grid;gap:7px;margin-top:13px}
+.assistant-option.btn {justify-content:flex-start;text-align:left;text-decoration:none;min-height:44px;height:auto;padding-block:9px;white-space:normal}
+.assistant-option svg {flex:none;color:var(--accent)}
+.assistant-option svg:last-child {margin-inline-start:auto}
+.assistant-status:not(:empty) {margin-top:17px;font-size:13px;color:var(--muted)}
+.assistant-results {display:grid;gap:7px;list-style:none;padding:0;margin:8px 0 0}
+.assistant-results li {display:grid;gap:3px;padding:9px 11px;background:var(--surface);border:1px solid var(--rule);border-radius:8px;overflow-wrap:anywhere}
+.assistant-results li span {font-size:12px;color:var(--muted)}
+.assistant-form {display:grid;gap:7px;padding:12px 16px 14px;border-top:1px solid var(--rule);background:var(--surface)}
+.assistant-form label {font-size:13px;font-weight:600}
+.assistant-input-row {display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:7px}
+.assistant-input-row .input {width:100%;min-width:0;font-size:16px}
+.assistant-input-row .btn {padding:0;min-height:44px}
+.assistant-form .muted {font-size:12px;line-height:1.4}
+@media (max-width:767px) {
+  .assistant-panel {inset:auto 0 0;width:100%;height:min(88dvh,680px);border-radius:15px 15px 0 0}
+  .assistant-panel::backdrop {background:#28201a55}
+  .assistant-form {padding-bottom:max(14px,env(safe-area-inset-bottom))}
+}
+@media (hover:hover) and (pointer:fine) {.topbar .assistant-launch:hover {background:#efdcd1}}
+@media(prefers-reduced-motion:no-preference) {
+  .topbar .assistant-launch {transition:background-color .15s,transform .12s}
+  .topbar .assistant-launch:active {transform:translateY(1px)}
+  .assistant-panel[open] {animation:assistant-in .18s ease-out both}
+  @keyframes assistant-in {from {opacity:0;transform:translateX(10px)} to {opacity:1;transform:none}}
+  @media(max-width:767px) {.assistant-panel[open] {animation-name:assistant-sheet-in} @keyframes assistant-sheet-in {from {opacity:0;transform:translateY(12px)} to {opacity:1;transform:none}}}
 }

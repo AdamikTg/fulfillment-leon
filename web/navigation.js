@@ -1,3 +1,5 @@
+import { assistantLauncher } from './assistant.js';
+
 const shapes={
   close:'<path d="m4.7 4.7 8.6 8.6m0-8.6-8.6 8.6"/>',
   logout:'<path d="M8 3H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h4m-1-6h8m-3-3 3 3-3 3"/>',
@@ -18,7 +20,7 @@ export function navigationMarkup(brand,routes,current) {
     '<a href="#'+id+'"'+(id===current?' aria-current="page"':'')+'>'+(withIcons?icon(id):'')+label+'</a>').join('');
   return '<header class="topbar"><button type="button" class="btn menu-toggle" id="open-menu" aria-label="Открыть меню" aria-haspopup="dialog" aria-controls="navigation" aria-expanded="false">'+
     menuIcon+'</button><a class="brand" href="#new">'+brand+'</a><nav class="desktop-nav" aria-label="Разделы">'+links(false)+
-    '</nav><button type="button" class="btn flat desktop-logout" data-logout>Выйти</button></header>'+
+    '</nav>'+assistantLauncher()+'<button type="button" class="btn flat desktop-logout" data-logout>Выйти</button></header>'+
     '<dialog class="navigation" id="navigation" aria-labelledby="nav-title"><div class="drawer">'+
     '<div class="drawer-head"><h2 id="nav-title">Разделы</h2><button class="btn flat menu-toggle" id="close-menu" type="button" aria-label="Закрыть меню">'+icon('close')+'</button></div>'+
     '<nav aria-label="Разделы">'+links(true)+

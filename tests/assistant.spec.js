@@ -1,0 +1,65 @@
+import { test, expect } from '@playwright/test';
+
+test('approved SVG launcher, desktop panel, mobile sheet and read-only inventory search',async ({page})=>{
+  const external=[],catalogMethods=[];
+  page.on('request',req=>{
+    const url=new URL(req.url());
+    if(!['127.0.0.1','localhost'].includes(url.hostname)) external.push(req.url());
+    if(url.pathname==='/api/catalog') catalogMethods.push(req.method());
+  });
+  await page.route('**/api/catalog',async route=>{
+    await route.fulfill({json:{products:[{name:'Тестовая коробка',sku:'BOX-01',extra:[['Номер клиента','07'],['Остаток, шт.','0']]},{name:'Стретч-плёнка',sku:'TEST-2',extra:[]}]}})
+  });
+  await page.goto('/');
+  const launcher=page.getByRole('button',{name:'ИИ-ассистент',exact:true});
+  await expect(launcher).toHaveCount(0);
+  await page.route('**/api/session',route=>route.fulfill({json:{signedIn:true,role:'management'}}));
+  await page.route('**/api/workspace',route=>route.fulfill({json:{clients:[],org:null,numbers:{invoice:'001',act:'001'}}}));
+  await page.route('**/api/pickups',route=>route.fulfill({json:[]}));
+  await page.route('**/api/pickups/access',route=>route.fulfill({json:{allowed:false}}));
+  await page.reload();
+  await expect(launcher).toBeVisible();
+  expect(catalogMethods).toEqual([]);
+  const dialog=page.getByRole('dialog',{name:'ИИ-ассистент'});
+  for(const width of [1440,1100,1024,1000,960,900,881,880,800,768,767,390,320]) {
+    await page.setViewportSize({width,height:800});
+    await expect(launcher).toBeVisible();
+    expect((await launcher.boundingBox()).width).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize({width:1440,height:900});
+  await expect(launcher.locator('svg')).toHaveCSS('color','rgb(181, 67, 31)');
+  await expect(launcher.locator('span')).toBeVisible();
+  await launcher.click();
+  await expect(dialog).toBeVisible();
+  const close=dialog.getByRole('button',{name:'Закрыть ассистента'});
+  await expect(close).toBeFocused();
+  await dialog.getByRole('button',{name:'Найти остаток товара'}).click();
+  const query=dialog.getByRole('textbox',{name:'Поиск по каталогу'});
+  await expect(query).toBeFocused();
+  for(const value of ['№ 7','BOX-01','коробка']) {
+    await query.fill(value);
+    await query.press('Enter');
+    await expect(dialog.getByText('Тестовая коробка')).toBeVisible();
+    await expect(dialog.getByText('Остаток: 0 шт.')).toBeVisible();
+  }
+  await query.fill('неттакоготовара');
+  await query.press('Enter');
+  await expect(dialog.getByText('В каталоге ничего не найдено.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await expect(launcher).toBeFocused();
+  await page.setViewportSize({width:390,height:844});
+  await expect(launcher.locator('span')).not.toBeVisible();
+  await expect(launcher).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await launcher.click();
+  await expect(dialog).toBeVisible();
+  const m=await dialog.boundingBox();
+  expect(m.width).toBe(390);
+  await expect.poll(async()=>{const r=await dialog.boundingBox();return r.y+r.height;}).toBeLessThanOrEqual(846);
+  await dialog.getByRole('link',{name:'Открыть заборы'}).click();
+  await expect(page.getByRole('heading',{name:'Забор товара'})).toBeVisible();
+  await expect(dialog).not.toBeVisible();
+  expect(external).toEqual([]);
+  expect(catalogMethods).toEqual(['GET','GET','GET','GET']);
+});

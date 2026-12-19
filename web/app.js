@@ -2,6 +2,7 @@ import { createPickupView } from './pickup.js';
 import { describeHistory } from '../telegram/client-history.mjs';
 import { historySource } from '../telegram/history-import.mjs';
 import { createCatalog } from './catalog.js';
+import { assistantPanel, bindAssistant } from './assistant.js';
 import { navigationMarkup, bindNavigation } from './navigation.js';
 import { clean, columns, dateText, emptyRow, hasPosition, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
 
@@ -190,8 +191,9 @@ function openPage(target) {
   document.title=routes[page]+' — Фулфилмент';
   app.innerHTML='<div class="shell">'+navigationMarkup(brand,routes,page)+
     '<main id="main" class="work'+(page==='new'?' document-work':'')+'" tabindex="-1"><header class="page-head"><div><h1>'+routes[page]+'</h1>'+
-    '</div></header><div id="view"></div></main></div>';
+    '</div></header><div id="view"></div></main>'+assistantPanel()+'</div>';
   const menu=bindNavigation(app);
+  bindAssistant(app,api,escape);
   const requestLogout=()=>{
     menu.close();
     if(dirty) {
