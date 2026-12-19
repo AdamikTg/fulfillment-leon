@@ -81,6 +81,15 @@ test('natural greetings and brand do not need a model request',async()=>{
     assert.deepEqual(calls,[]);
   }
 });
+test('capabilities are practical and voiced in the first person',async()=>{
+  for(const q of ['Что ты умеешь?', 'Что умеет ассистент?', 'Чем можешь помочь?']) {
+    const r=await run(q,[]);
+    assert.match(r.body.message,/^Я могу найти товары/);
+    assert.deepEqual(calls,[]);
+  }
+  const r=await run('Как подобрать простую книгу?','Этот ассистент может предложить книгу.');
+  assert.equal(r.body.message,'Я могу предложить книгу.');
+});
 test('ordinary general questions are answered without a database read or hidden provider name',async()=>{
   const question='Почему небо голубое?';
   const r=await run(question,'Синий свет сильнее рассеивается в атмосфере.');
