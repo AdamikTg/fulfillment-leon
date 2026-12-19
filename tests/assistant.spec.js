@@ -152,7 +152,8 @@ test('full stock list has warm vector disclosure and expands without another req
   const summary=dialog.locator('.assistant-full-list summary');
   await expect(summary).toHaveText('Открыть полный список (7)');
   await expect(summary).toHaveCSS('background-color','rgb(255, 237, 219)');
-  await expect(summary.locator('svg')).toHaveCount(2);
+  await expect(summary.locator('svg')).toHaveCount(1);
+  await expect(summary.locator('svg:first-child')).toHaveCount(1);
   await page.setViewportSize({width:390,height:844});
   expect((await summary.boundingBox()).height).toBeGreaterThanOrEqual(44);
   await summary.click();
@@ -161,5 +162,5 @@ test('full stock list has warm vector disclosure and expands without another req
   expect(asks).toBe(1);
   await summary.click();
   await expect(dialog.getByText('Учебный товар 7')).toBeHidden();
-  await expect(summary.locator('svg')).toHaveCount(2);
+  await expect(summary.locator('svg')).toHaveCount(1);
 });
