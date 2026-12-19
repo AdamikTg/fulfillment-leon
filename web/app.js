@@ -631,7 +631,7 @@ function clientDialog(item,fromEditor=false) {
   openDialog(item?'Редактировать клиента':'Добавить клиента','<form><div class="client-grid">'+
     Object.entries(clientFields).map(([key,label])=>field(key,label,item?.[key],{prefix:'client-',numeric:key==='inn'||key==='kpp',
       className:key==='name'||key==='address'?'full':'',max:{name:120,inn:12,kpp:9,code:35,address:210}[key]})).join('')+
-    '</div><p class="error" role="status" hidden></p><div class="form-actions">'+(fromEditor?button('К списку',{id:'back-to-picker'}):'')+
+    '</div><p class="muted">Для учёта и привязки Telegram можно сохранить клиента без ИНН, указав внутренний номер. Для оформления документов ИНН потребуется.</p><p class="error" role="status" hidden></p><div class="form-actions">'+(fromEditor?button('К списку',{id:'back-to-picker'}):'')+
     (item && !fromEditor ? button('Пригласить в Telegram',{id:'pickup-invite'})+button('История клиента',{id:'client-history'}) : '')+
     button('Сохранить клиента',{type:'submit',className:'primary'})+'</div></form>');
   dialog.querySelector('#back-to-picker')?.addEventListener('click',()=>clientPicker());
@@ -643,7 +643,9 @@ function clientDialog(item,fromEditor=false) {
     event.preventDefault();
     const values=formData(form);
     const error=form.querySelector('p.error');
-    const invalidInn=!/^\d{10}(?:\d{2})?$/.test(clean(values.inn));
+    const innValue=clean(values.inn);
+    const internalOnly=!innValue && /^(?=[0-9]*[1-9])[0-9]{1,10}$/.test(clean(values.code));
+    const invalidInn=!internalOnly && !/^\d{10}(?:\d{2})?$/.test(innValue);
     setFormErrors(form,invalidInn?{inn:'Введите 10 или 12 цифр ИНН.'}:{});
     displayError(error,'');
     if(invalidInn) {
