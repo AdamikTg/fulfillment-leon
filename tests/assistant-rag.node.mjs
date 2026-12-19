@@ -123,7 +123,7 @@ test('work questions can get a model answer while бытовые and homework st
   assert.equal(observed.length,2);
   for(const q of ['Почему небо голубое?','Помоги с домашкой по математике','Как приготовить чай?']){
     const outside=await run(q,[]);
-    assert.match(outside.body.message,/по работе склада или сайта/);
+    assert.match(outside.body.message,/только с вопросами по фулфилменту/);
     assert.deepEqual(calls,[]);
   }
   assert.equal((await run('Что такое фулфилмент?','Я Claude от Anthropic.')).body.message,'Я ИИ-ассистент SellersGroup.');

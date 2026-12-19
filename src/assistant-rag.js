@@ -372,7 +372,7 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
   let plan=planQuestion(body.question,prior);
   if(plan.kind==='refuse') return json({kind:'note',message:plan.message});
   if(plan.kind==='social') return json({kind:'note',message:plan.message});
-  if(plan.kind==='off-topic') return json({kind:'note',message:'Что нужно посмотреть или сделать по работе склада или сайта?'});
+  if(plan.kind==='off-topic') return json({kind:'note',message:'Я таким не занимаюсь. Помогаю только с вопросами по фулфилменту.'});
   const available=Boolean(env.CLODEX_API_KEY?.trim()) && env.CLODEX_WEB_ASSISTANT_ENABLED!=='0';
   let prepared=null;
   if(available) {
