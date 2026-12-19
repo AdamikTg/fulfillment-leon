@@ -5,11 +5,11 @@ import { clean, inspectRows, MAX_ROWS, TYPES, dateText } from './shared.js';
 import { assets } from './assets.js';
 
 const uuid = /^[a-f0-9-]{36}$/;
-const issuerFields = {name:120,inn:12,kpp:9,address:210,bank:120,bik:9,correspondent:20,account:20};
-const clientFields = {name:120,inn:12,kpp:9,address:210,code:35};
+const issuerFields = {name:120,inn:12,address:210,bank:120,bik:9,correspondent:20,account:20};
+const clientFields = {name:120,address:210,code:35};
 const indexes = ['invoice','act'];
-const exampleOrg = {name:'ИП Примеров Алексей Сергеевич',inn:'000000000001',kpp:'',address:'г. Примерск, ул. Учебная, д. 1',bank:'АО «Учебный банк»',bik:'000000001',correspondent:'00000000000000000002',account:'00000000000000000001',demo:true};
-const exampleClient = {name:'ООО «Маяк Маркет»',inn:'0000000001',address:'г. Примерск, ул. Северная, д. 12',kpp:'',code:'001',demo:true};
+const exampleOrg = {name:'ИП Примеров Алексей Сергеевич',inn:'000000000001',address:'г. Примерск, ул. Учебная, д. 1',bank:'АО «Учебный банк»',bik:'000000001',correspondent:'00000000000000000002',account:'00000000000000000001',demo:true};
+const exampleClient = {name:'ООО «Маяк Маркет»',inn:'0000000001',address:'г. Примерск, ул. Северная, д. 12',code:'001',demo:true};
 
 function dateValid(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) &&
@@ -22,9 +22,7 @@ function validateParty(record,limits,org=false) {
   const errors = {};
   for(const [key,max] of Object.entries(limits)) if(record[key].length>max) errors[key]='Максимум '+max+' символов.';
   if(!record.name) errors.name='Введите наименование.';
-  const internalOnly=!org && !record.inn && /^(?=[0-9]*[1-9])[0-9]{1,10}$/.test(record.code);
-  if(!internalOnly && (!/^\d{10}(?:\d{2})?$/.test(record.inn) || (org && record.inn.length!==12))) errors.inn=org?'Введите 12 цифр ИНН.':'Введите 10 или 12 цифр ИНН.';
-  if(record.kpp && !/^\d{9}$/.test(record.kpp)) errors.kpp='Введите 9 цифр КПП.';
+  if(org && !/^\d{12}$/.test(record.inn)) errors.inn='Введите 12 цифр ИНН.';
   if(org) {
     if(!record.bank) errors.bank='Введите название банка.';
     if(!record.address) errors.address='Введите адрес.';
@@ -81,13 +79,12 @@ async function documentInput(body, db, replay=false) {
   const validClientId=uuid.test(body.clientId || '');
   const client=validClientId && !replay ? await db.prepare('SELECT data FROM clients WHERE id = ?').bind(body.clientId).first('data') : null;
   if(!validClientId || (!client && !replay)) errors.clientId='Выберите клиента.';
-  if(client && !/^\d{10}(?:\d{2})?$/.test(JSON.parse(client).inn || '')) errors.clientId='Заполните ИНН в карточке клиента перед оформлением документа.';
   if(Object.keys(errors).length || Object.keys(rowErrors).length) {
     return {error:fail('Проверьте выделенные поля.',422,{fields:errors,rows:rowErrors})};
   }
   const org=JSON.parse(await setting(db,'org') || 'null');
   if(!org) return {error:fail('Сначала заполните реквизиты ИП.',422)};
-  return {data:{type:body.type,number,date,client:JSON.parse(client),org,rows,total,deadline,
+  return {data:{type:body.type,number,date,client:client?fields(JSON.parse(client),clientFields):null,org,rows,total,deadline,
     basis:[basis,note && 'Накладная № '+note+' от '+dateText(noteDate)].filter(Boolean).join('. ')}};
 }
 async function issue(path,body,db) {
@@ -129,8 +126,8 @@ async function testInvoice(body) {
     return fail('Проверьте поля тестового счёта.',422);
   const {rows,errors,total}=inspectRows(body.rows);
   if(!rows.length||total<=0n||Object.keys(errors).length)return fail('Проверьте позиции тестового счёта.',422,{rows:errors});
-  const org={name:'Учебный поставщик',inn:'—',kpp:'',address:'',bank:'',bik:'',correspondent:'',account:''};
-  const client={name:'Тестовый клиент №'+clientNumber,inn:'—',kpp:'',address:''};
+  const org={name:'Учебный поставщик',inn:'—',address:'',bank:'',bik:'',correspondent:'',account:''};
+  const client={name:'Тестовый клиент №'+clientNumber,inn:'—',address:''};
   const {makePDF}=await import('./pdf.js');
   const bytes=await makePDF({type:'invoice',number:'001',date,client,org,rows,total,deadline:'',
     basis:'Тестовый документ. Не для оплаты.',testInvoice:true});
@@ -198,7 +195,7 @@ async function api(request, env, url) {
     const listing=await DB.prepare('SELECT id,data FROM clients ORDER BY rowid DESC').all();
     const [invoice,act]=await Promise.all(indexes.map(type=>nextNumber(DB,type)));
     return json({
-      clients:listing.results.map(item=>({...JSON.parse(item.data),id:item.id})).sort((a,b)=>a.name.localeCompare(b.name,'ru')),
+      clients:listing.results.map(item=>({...fields(JSON.parse(item.data),clientFields),id:item.id,...(JSON.parse(item.data).demo?{demo:true}:{})})).sort((a,b)=>a.name.localeCompare(b.name,'ru')),
       org:JSON.parse(await setting(DB,'org') || 'null'),
       numbers:{invoice,act},
     });
@@ -218,9 +215,13 @@ async function api(request, env, url) {
     const existingId=clean(body.id);
     const id=existingId || crypto.randomUUID();
     if(!uuid.test(id)) return fail('Неверный идентификатор клиента.');
+    const previous=existingId ? await DB.prepare('SELECT data FROM clients WHERE id=?').bind(id).first('data') : null;
+    if(existingId&&!previous) return fail('Клиент уже удалён.',404);
+    // Keep retired fields on existing rows, but never read them for new documents or client forms.
+    const stored=previous?{...JSON.parse(previous),...record}:record;
     const statement=existingId
-      ? DB.prepare('UPDATE clients SET name=?, inn=?, data=? WHERE id=?').bind(record.name,record.inn,JSON.stringify(record),id)
-      : DB.prepare('INSERT INTO clients (id,name,inn,data) VALUES (?, ?, ?, ?)').bind(id,record.name,record.inn,JSON.stringify(record));
+      ? DB.prepare('UPDATE clients SET name=?, data=? WHERE id=?').bind(record.name,JSON.stringify(stored),id)
+      : DB.prepare('INSERT INTO clients (id,name,inn,data) VALUES (?, ?, ?, ?)').bind(id,record.name,'',JSON.stringify(record));
     if((await statement.run()).meta.changes!==1) return fail('Клиент уже удалён.',404);
     return json({...record,id});
   }

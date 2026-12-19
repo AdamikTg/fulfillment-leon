@@ -8,7 +8,7 @@ import { historyChatId, historySource } from '../telegram/history-import.mjs';
 
 const cap=2000;
 const gone=res=>res.status(409).json({error:'Откройте подтверждение для этого чата заново.'});
-const candidateSelect="SELECT c.id,c.name,c.inn,c.data::jsonb->>'code' AS code FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id";
+const candidateSelect="SELECT c.id,c.name,c.data::jsonb->>'code' AS code FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id";
 const eligibleEntry = entry => ['opening','pickup','receipt','work','shipment','planned'].includes(entry?.kind) &&
   plain(entry.excerpt,240) && (entry.number==null||valid(entry.number,idPattern)) &&
   (entry.link==null||historySource(entry.link)) && Number.isSafeInteger(entry.moment) &&
@@ -80,11 +80,10 @@ export function historyRouter(getDatabase) {
       const {rows}=await req.db.query(candidateSelect+
         " WHERE regexp_replace(trim(c.data::jsonb->>'code'), '^0+', '')=$1 ORDER BY c.name,c.id LIMIT 9",
       [number.replace(/^0+/,'')]);
-      if(rows.length || number.length<10 || search!==number)
-        return res.json({clients:rows.slice(0,8),more:rows.length>8});
+      return res.json({clients:rows.slice(0,8),more:rows.length>8});
     }
     const {rows}=await req.db.query(candidateSelect+(
-      search ? ' WHERE ($1::bigint < 0 OR p.telegram_id IS NULL OR p.telegram_id=$1) AND (position(lower($2) in lower(c.name))>0 OR c.inn=$2)' :
+      search ? ' WHERE ($1::bigint < 0 OR p.telegram_id IS NULL OR p.telegram_id=$1) AND position(lower($2) in lower(c.name))>0' :
         ' WHERE p.telegram_id=$1 OR (($1::bigint < 0 OR p.telegram_id IS NULL) AND lower(c.name)=lower($2))'
     )+' ORDER BY (p.telegram_id=$1) DESC NULLS LAST,c.name,c.id LIMIT 9',[chat,search || record.display_name || record.label]);
     res.json({clients:rows.slice(0,8),more:rows.length>8});

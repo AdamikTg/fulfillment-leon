@@ -155,7 +155,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       return;
     }
     const options = clients.map(client => '<option value="' + escape(client.id) + '">' +
-      escape(client.name + (client.inn ? ' · ' + client.inn : '')) + '</option>').join('');
+      escape(client.name + (client.code ? ' · №' + client.code : '')) + '</option>').join('');
     openDialog('Создать заявку на забор', '<form id="pickup-create-form">' +
       '<div class="field"><label for="pickup-client">Клиент</label><select class="input" id="pickup-client" name="clientId" required>' +
       '<option value="">Выберите клиента</option>' + options + '</select></div>' +

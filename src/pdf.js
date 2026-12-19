@@ -90,7 +90,6 @@ export async function makePDF(data) {
   function bank(org) {
     const split=left+(right-left)*.59;
     const key=split+44;
-    const middle=left+136;
     const bankLines=wrap(org.bank,split-left-10,9);
     const recipientLines=wrap(org.name,split-left-10,9);
     const bankEnd=y+Math.max(33,bankLines.length*11+19);
@@ -102,11 +101,9 @@ export async function makePDF(data) {
     for(const x of [left,split,key,right]) line(x,y,x,end);
     line(left,bankEnd,split,bankEnd);
     line(left,idsEnd,split,idsEnd);
-    line(middle,bankEnd,middle,idsEnd);
     bankLines.forEach((value,index)=>put(value,left+5,y+4+11*index));
     put('Банк получателя',left+5,bankEnd-12,7);
     put('ИНН '+org.inn,left+5,bankEnd+4);
-    if(org.kpp) put('КПП '+org.kpp,middle+5,bankEnd+4);
     recipientLines.forEach((value,index)=>put(value,left+5,idsEnd+4+index*11));
     put('Получатель',left+5,end-12,7);
     values.forEach(([label,value],index)=>{
@@ -116,7 +113,7 @@ export async function makePDF(data) {
     });
     y=end+17;
   }
-  const parties = party => [party.name, 'ИНН '+party.inn, party.kpp && 'КПП '+party.kpp, party.address].filter(Boolean).join(', ');
+  const parties = party => [party.name, party===data.org && party.inn && 'ИНН '+party.inn, party.address].filter(Boolean).join(', ');
   const x = [left,left+25,right-237,right-175,right-131,right-65,right];
   const headers=['№','Наименование услуги','Кол-во','Ед.','Цена, руб.','Сумма, руб.'];
   function tableRow(source, height, heading=false) {

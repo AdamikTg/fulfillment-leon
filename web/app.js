@@ -10,8 +10,8 @@ const app=document.querySelector('#app');
 const dialog=document.querySelector('#dialog');
 const notice=document.querySelector('#notice');
 const routes={new:'Новый документ',pickup:'Забор товара',history:'История',clients:'Клиенты',catalog:'Каталог товаров',org:'Реквизиты ИП'};
-const clientFields={name:'Название',inn:'ИНН',kpp:'КПП',code:'Внутренний номер',address:'Адрес'};
-const orgFields={name:'Наименование ИП',inn:'ИНН',kpp:'КПП (только для ООО, необязательно)',address:'Адрес',bank:'Банк',bik:'БИК',account:'Расчётный счёт',correspondent:'Корреспондентский счёт'};
+const clientFields={name:'Имя и фамилия',code:'Внутренний номер',address:'Адрес'};
+const orgFields={name:'Наименование ИП',inn:'ИНН',address:'Адрес',bank:'Банк',bik:'БИК',account:'Расчётный счёт',correspondent:'Корреспондентский счёт'};
 const routeFromHash=()=>{
   const route=location.hash.slice(1);
   return Object.hasOwn(routes,route)?route:'new';
@@ -591,15 +591,15 @@ function confirmClientDeletion(item,onDeleted,onCancel=()=>dialog.close()) {
 }
 
 function clientPicker(query='') {
-  openDialog('Выбрать клиента',field('clientSearch','Название, внутренний номер или ИНН',query,{placeholder:'Поиск клиента…'})+
+  openDialog('Выбрать клиента',field('clientSearch','Имя, фамилия или внутренний номер',query,{placeholder:'Поиск клиента…'})+
     '<div class="results" id="client-results"></div><div class="form-actions">'+button('Добавить клиента',{id:'picker-add'})+'</div>');
   const search=dialog.querySelector('#clientSearch');
   const results=dialog.querySelector('#client-results');
   function filter() {
     const query=search.value.trim().toLocaleLowerCase('ru');
-    const available=desk.clients.filter(item=>[item.name,item.code,item.inn].join(' ').toLocaleLowerCase('ru').includes(query));
+    const available=desk.clients.filter(item=>[item.name,item.code].join(' ').toLocaleLowerCase('ru').includes(query));
     results.innerHTML=available.length?available.map(item=>'<div class="client-picker-row"><button class="result" type="button" data-client="'+item.id+'"><strong>'+escape(item.name)+
-      '</strong><small>ИНН '+escape(item.inn)+(item.code?' · № '+escape(item.code):'')+(item.demo?' · Пример':'')+'</small></button>'+clientRemoveButton(item)+'</div>').join(''):
+      '</strong><small>'+(item.code?'№ '+escape(item.code):'')+(item.demo?' · Пример':'')+'</small></button>'+clientRemoveButton(item)+'</div>').join(''):
       '<p class="muted empty">'+(query?'Клиент не найден.':'Список клиентов пуст.')+'</p>';
   }
   results.onclick=event=>{
@@ -629,13 +629,12 @@ function selectClient(id) {
 }
 function clientDialog(item,fromEditor=false) {
   openDialog(item?'Редактировать клиента':'Добавить клиента','<form><div class="client-grid">'+
-    Object.entries(clientFields).map(([key,label])=>field(key,label,item?.[key],{prefix:'client-',numeric:key==='inn'||key==='kpp',
-      className:key==='name'||key==='address'?'full':'',max:{name:120,inn:12,kpp:9,code:35,address:210}[key]})).join('')+
-    '</div><p class="muted">Для учёта и привязки Telegram можно сохранить клиента без ИНН, указав внутренний номер. Для оформления документов ИНН потребуется.</p><p class="error" role="status" hidden></p><div class="form-actions">'+(fromEditor?button('К списку',{id:'back-to-picker'}):'')+
-    (item && !fromEditor ? button('Пригласить в Telegram',{id:'pickup-invite'})+button('История клиента',{id:'client-history'}) : '')+
+    Object.entries(clientFields).map(([key,label])=>field(key,label,item?.[key],{prefix:'client-',numeric:key==='code',
+      className:key==='name'||key==='address'?'full':'',max:{name:120,code:35,address:210}[key]})).join('')+
+    '</div><p class="error" role="status" hidden></p><div class="form-actions">'+(fromEditor?button('К списку',{id:'back-to-picker'}):'')+
+    (item && !fromEditor ? button('История клиента',{id:'client-history'}) : '')+
     button('Сохранить клиента',{type:'submit',className:'primary'})+'</div></form>');
   dialog.querySelector('#back-to-picker')?.addEventListener('click',()=>clientPicker());
-  dialog.querySelector('#pickup-invite')?.addEventListener('click',()=>pickups.invite(item));
   const form=dialog.querySelector('form');
   dialog.querySelector('#client-history')?.addEventListener('click',()=>showClientHistory({...item,...formData(form)}));
   clearFieldOnInput(form);
@@ -643,15 +642,8 @@ function clientDialog(item,fromEditor=false) {
     event.preventDefault();
     const values=formData(form);
     const error=form.querySelector('p.error');
-    const innValue=clean(values.inn);
-    const internalOnly=!innValue && /^(?=[0-9]*[1-9])[0-9]{1,10}$/.test(clean(values.code));
-    const invalidInn=!internalOnly && !/^\d{10}(?:\d{2})?$/.test(innValue);
-    setFormErrors(form,invalidInn?{inn:'Введите 10 или 12 цифр ИНН.'}:{});
+    setFormErrors(form,{});
     displayError(error,'');
-    if(invalidInn) {
-      form.elements.inn.focus();
-      return;
-    }
     loading(event.submitter || form.querySelector('button[type="submit"]'),'Сохранение…',async()=>{
       try {
         const saved=await api('/api/clients','POST',{id:item?.id,...values});
@@ -763,8 +755,8 @@ function renderOrg() {
   const view=document.querySelector('#view');
   view.innerHTML='<form class="settings" id="org-form">'+(desk.org?.demo?'<p class="note">Здесь вымышленные реквизиты. Замените их перед выпуском рабочих документов.</p>':'')+
     '<div class="settings-grid">'+Object.entries(orgFields).map(([key,label])=>field(key,label,desk.org?.[key],{
-      numeric:['inn','kpp','bik','account','correspondent'].includes(key),className:['name','address','bank'].includes(key)?'full':'',
-      max:{name:120,inn:12,kpp:9,address:210,bank:120,bik:9,account:20,correspondent:20}[key],
+      numeric:['inn','bik','account','correspondent'].includes(key),className:['name','address','bank'].includes(key)?'full':'',
+      max:{name:120,inn:12,address:210,bank:120,bik:9,account:20,correspondent:20}[key],
     })).join('')+'</div><p class="error" role="status" hidden></p><div>'+button('Сохранить реквизиты',{type:'submit',className:'primary'})+'</div></form>';
   const form=document.querySelector('#org-form');
   clearFieldOnInput(form);
@@ -786,19 +778,19 @@ function renderOrg() {
 function renderClients() {
   const view=document.querySelector('#view');
   view.innerHTML='<section class="subpage" aria-label="Список клиентов"><div class="list-toolbar">'+
-    field('client-filter','Поиск клиента','',{placeholder:'Название, внутренний номер или ИНН…'})+button('Добавить клиента',{id:'new-client',className:'primary'})+
+    field('client-filter','Поиск клиента','',{placeholder:'Имя, фамилия или внутренний номер…'})+button('Добавить клиента',{id:'new-client',className:'primary'})+
     '</div><div class="table-viewport" tabindex="0" role="region" aria-label="Таблица клиентов">'+
-    '<table class="list clients-list"><thead><tr><th>Название</th><th>ИНН</th><th>Внутренний номер</th><th>Действие</th></tr></thead><tbody id="client-rows"></tbody></table></div></section>';
+    '<table class="list clients-list"><thead><tr><th>Имя и фамилия</th><th>Внутренний номер</th><th>Действие</th></tr></thead><tbody id="client-rows"></tbody></table></div></section>';
   const input=view.querySelector('input');
   const body=view.querySelector('tbody');
   function filter() {
     const query=input.value.trim().toLocaleLowerCase('ru');
-    const clients=desk.clients.filter(item=>[item.name,item.code,item.inn].join(' ').toLocaleLowerCase('ru').includes(query));
+    const clients=desk.clients.filter(item=>[item.name,item.code].join(' ').toLocaleLowerCase('ru').includes(query));
     body.innerHTML=clients.length?clients.map(item=>'<tr><td>'+escape(item.name)+(item.demo?' <small class="muted">· Пример</small>':'')+
-      '</td><td class="num">'+escape(item.inn)+'</td><td class="num">'+escape(item.code || '—')+
+      '</td><td class="num">'+escape(item.code || '—')+
       '</td><td><div class="client-row-actions"><button type="button" class="btn" data-edit="'+item.id+'">Редактировать</button>'+
       clientRemoveButton(item,true)+'</div></td></tr>').join(''):
-      '<tr><td colspan="4" class="empty">'+(query?'Клиент не найден.':'Клиентов пока нет.')+'</td></tr>';
+      '<tr><td colspan="3" class="empty">'+(query?'Клиент не найден.':'Клиентов пока нет.')+'</td></tr>';
   }
   input.oninput=filter;
   body.onclick=event=>{
