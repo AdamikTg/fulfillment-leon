@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+test.use({reducedMotion:'reduce'});
 
 test('approved SVG launcher, desktop panel, mobile sheet and read-only inventory search',async ({page})=>{
   const external=[],catalogMethods=[];
@@ -108,4 +109,29 @@ test('chat requests stay on the site and show cited help and factual results',as
 test('server endpoint requires a workspace session',async ({request})=>{
   const response=await request.post('/api/assistant/ask',{data:{question:'Как скачать счёт?'}});
   expect(response.status()).toBe(401);
+});
+
+
+test('typing dots while in flight and accessible progressive reveal',async ({page})=>{
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.route('**/api/session',route=>route.fulfill({json:{signedIn:true,role:'staff'}}));
+  await page.route('**/api/workspace',route=>route.fulfill({json:{clients:[],org:null,numbers:{invoice:'001',act:'001'}}}));
+  let resolveRequest;
+  const gate=new Promise(resolve=>{resolveRequest=resolve;});
+  const message='Синий свет рассеивается в атмосфере сильнее красного, поэтому без облаков мы чаще всего видим голубое небо.';
+  await page.route('**/api/assistant/ask',async route=>{
+    await gate;
+    await route.fulfill({json:{kind:'general',message}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'ИИ-ассистент',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'ИИ-ассистент'});
+  await dialog.getByRole('textbox',{name:'Ваш вопрос'}).fill('Почему небо голубое?');
+  await dialog.getByRole('button',{name:'Отправить вопрос'}).click();
+  await expect(dialog.locator('.assistant-typing i')).toHaveCount(3);
+  await expect(dialog.getByRole('button',{name:'Отправить вопрос'})).toBeDisabled();
+  resolveRequest();
+  await expect(dialog.locator('.assistant-typing')).toHaveCount(0);
+  await expect(dialog.locator('.assistant-answer .assistant-sr-only')).toHaveText(message);
+  await expect(dialog.locator('.assistant-answer span[aria-hidden="true"]')).toHaveText(message);
 });

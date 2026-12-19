@@ -38,6 +38,13 @@ export function planQuestion(question,context={}) {
   const refused=restriction(clean);
   if(refused) return {kind:'refuse',message:refused};
   const simple=clean.replace(/[!?.…,]+/gu,'').trim();
+  const asksClientNumbers=/клиент/u.test(simple) && /номер[а-я]*|код[а-я]*|\bid\b/u.test(simple) && !/\d/u.test(simple);
+  if(asksClientNumbers&&/(?:телефон[а-я]*|мобильн|контактн|для звонк)/u.test(simple))
+    return {kind:'social',message:'Я могу показать только внутренние номера клиентов, не телефоны.'};
+  if(asksClientNumbers&&/(?:все|какие|список|перечисл|скажи|покажи|выведи|назови|сколько|^номера|^коды)/u.test(simple))
+    return {kind:'client-numbers'};
+  if(/(?:какая|какой|чья|на какой|что за)\s+.{0,28}(?:модел[а-я]*|ии)|(?:на\s+чем|на\s+каком)\s+(?:ты\s+)?(?:работаешь|основан)|(?:твоя|ваша)\s+модел|(?:на какой модели|what model|which model)|^ты\s+(?:claude|haiku|chatgpt)/iu.test(simple))
+    return {kind:'about-model'};
   if(/(?:что\s+(?:(?:ты|вы|он|этот ассистент|ассистент)\s+)?(?:уме[ею]ш[ьт]|умеете|умеет|можешь|можете|может)(?:\s+делать)?$|что\s+(?:умеет|может)\s+(?:этот\s+)?(?:ассистент|бот|агент)$|чем\s+.{0,14}(?:можешь|можете|может)\s+помочь|что\s+ты\s+умеешь)/u.test(simple))
     return {kind:'social',message:capabilities};
   if(/кто\s+(?:ты|вы|тебя создал|вас создал)|(?:ты|вы)\s+кто|(?:что|че)\s+за\s+(?:он\s+)?(?:агент|ассистент|бот|модел)|(?:какая|какой|чья|на какой)\s+.{0,20}(?:модел|ии|моделью)|как\s+(?:тебя|вас)\s+зовут|(?:твоя|ваша)\s+(?:модел|компани)|(?:от какой компании|кто разработал тебя)|\bwho\s+(?:are you|made you)\b|^ты\s+(?:claude|haiku|chatgpt)/iu.test(simple))
@@ -96,19 +103,38 @@ function redactQuestion(question) {
     .replace(/(?:\+?\d[\s().-]*){7,}/gu,'[личный номер]')
     .replace(/\b(?:sk|ghp|gho|xoxb)[-_][a-z0-9_-]{10,}/giu,'[ключ]');
 }
-async function generalAnswer(ask,env,question) {
+async function generalAnswer(ask,env,question,aboutModel=false) {
   const text=redactQuestion(question).trim();
   if(!text || /(?:паспорт[а-я]*|адрес|телефон|инн|снилс)\s*[:=]/iu.test(text)) {
     return json({kind:'note',message:'Уберите личные данные из вопроса и отправьте его ещё раз.'});
   }
   try {
-    const output=await ask({system:GENERAL_SYSTEM,text,maxTokens:620},{enabled:true,key:env.CLODEX_API_KEY});
+    const system=aboutModel?GENERAL_SYSTEM+' Если спрашивают, на какой модели ты работаешь, своими словами поясни, что в этом чате ты помощник SellersGroup, а техническое название модели не раскрывается. Ответь прямо на вопрос в одном-двух предложениях. Не отвечай только одним представлением и не перечисляй ограничения.':GENERAL_SYSTEM;
+    const output=await ask({system,text:aboutModel?'На какой модели ты работаешь?':text,maxTokens:aboutModel?160:620},{enabled:true,key:env.CLODEX_API_KEY});
     const message=typeof output==='string'?output.trim():'';
     if(!message) return fail(busy,503);
-    if(providerNames.test(message)) return json({kind:'note',message:identity});
+    if(providerNames.test(message)) return json({kind:'note',message:aboutModel?'Я помогаю от имени SellersGroup. Точное название модели я не раскрываю.':identity});
     if(outputCode.test(message)) return json({kind:'note',message:refuseCode});
     return json({kind:'general',message:asFirstPerson(message).slice(0,2600)});
   } catch {return fail(busy,503);}
+}
+async function knownClientNumbers(env) {
+  const {DB:db}=env;
+  const pg=Boolean(env.VERCEL||env.DATABASE_URL||env.POSTGRES_URL);
+  const sql=pg?"SELECT data::jsonb ->> 'code' AS code FROM clients"
+    :"SELECT json_extract(data, '$.code') AS code FROM clients";
+  const [cards,value]=await Promise.all([db.prepare(sql).all(),setting(db,'catalog')]);
+  const catalog=JSON.parse(value||'null');
+  const unique=new Map();
+  function add(candidate) {
+    const number=typeof candidate==='string'?candidate.trim():'';
+    if(!validClient(number))return;
+    const key=clientCode(number);
+    if(!unique.has(key)||unique.get(key).length<number.length) unique.set(key,number);
+  }
+  for(const item of cards.results) add(item.code);
+  for(const item of catalog?.products??[]) add(item.extra?.find(pair=>pair[0]==='Номер клиента')?.[1]);
+  return [...unique.values()].sort((a,b)=>Number(a)-Number(b));
 }
 export async function collectRecords(db,plan) {
   if(plan.kind==='stock') {
@@ -194,6 +220,11 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku}={}) {
   const plan=planQuestion(body.question,prior);
   if(plan.kind==='refuse') return json({kind:'note',message:plan.message});
   if(plan.kind==='social') return json({kind:'note',message:plan.message});
+  if(plan.kind==='client-numbers') {
+    const numbers=await knownClientNumbers(env);
+    return json({kind:'client-numbers',numbers,message:numbers.length?
+      'Внутренние номера клиентов из карточек и каталога ('+numbers.length+').':'В карточках и каталоге пока нет внутренних номеров клиентов.'});
+  }
   if(plan.kind==='clarify') return json({kind:'note',message:plan.message,choices:plan.choices,
     context:{client:plan.client,mode:'clarify',awaiting:plan.awaiting}});
   if(!env.CLODEX_API_KEY?.trim() || env.CLODEX_WEB_ASSISTANT_ENABLED==='0') return fail('Ассистент пока недоступен. Обычный поиск по каталогу работает.',503);
@@ -204,7 +235,7 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku}={}) {
      Number(await countAttempt(db,'assistant:workspace',3600))>120) {
     return fail('Достигнут лимит запросов к ассистенту. Попробуйте позже.',429);
   }
-  if(plan.kind==='general') return generalAnswer(ask,env,body.question);
+  if(plan.kind==='general'||plan.kind==='about-model') return generalAnswer(ask,env,body.question,plan.kind==='about-model');
   const records=plan.kind==='faq'?null:await collectRecords(db,plan);
   const clientContext=plan.client?{client:plan.client,mode:plan.listOnly?'catalog':'stock',...(plan.listOnly&&records.more?{next:records.offset+lookupLimit}:{})}:null;
   if(records && !records.rows.length) return json({kind:'note',message:plan.kind==='stock'?

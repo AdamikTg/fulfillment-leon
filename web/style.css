@@ -394,3 +394,14 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 .assistant-replies {display:flex;flex-wrap:wrap;gap:6px;margin-top:3px}
 .assistant-replies .btn {min-height:44px;background:var(--white);font-size:13px;text-align:left}
 .assistant-answer p {white-space:pre-line}
+.assistant-sr-only {position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.assistant-typing {display:inline-flex;align-items:center;gap:5px;height:18px;padding-inline:1px}
+.assistant-typing i {display:block;width:6px;height:6px;border-radius:50%;background:var(--accent);opacity:.55}
+@media (prefers-reduced-motion:no-preference) {
+  .assistant-typing i {animation:assistant-typing .95s infinite ease-in-out}
+  .assistant-typing i:nth-child(2) {animation-delay:.13s}
+  .assistant-typing i:nth-child(3) {animation-delay:.26s}
+  @keyframes assistant-typing {0%,65%,100% {opacity:.42;transform:translateY(0)} 30% {opacity:1;transform:translateY(-3px)}}
+}
+.assistant-number-list {display:flex;flex-wrap:wrap;gap:6px;list-style:none;padding:0;margin:0}
+.assistant-number-list li {min-width:32px;text-align:center;padding:3px 6px;border:1px solid var(--border);border-radius:5px;background:var(--white);font-variant-numeric:tabular-nums}

@@ -13,7 +13,7 @@ function setup({rate=1, key='demo-key', enabled='1'}={}){
   const request=new Request('https://example.test/api/assistant/ask',{headers:{cookie:'reestr_session='+'0'.repeat(64)}});
   const env={CLODEX_API_KEY:key,CLODEX_WEB_ASSISTANT_ENABLED:enabled,
     DB:{prepare(sql){observed.push(sql);
-      return {bind(...args){return {first:async()=>{
+      return {all:async()=>({results:[{code:'0026'},{code:'18'},{code:'31'},{code:'AB-4'}]}),bind(...args){return {first:async()=>{
         if(sql.startsWith('INSERT INTO attempts')) return counter+=rate,rate;
         if(args[0]==='catalog') return JSON.stringify({products:sample});
         if(args[0]==='9003') return {collected:'12.000000',collected_unit:'коробок',stage:2};
@@ -93,7 +93,6 @@ test('natural greetings and brand do not need a model request',async()=>{
     ['Привет!','Привет! Чем помочь?'],
     ['Что за он агент?','Я ИИ-ассистент SellersGroup.'],
     ['Ты кто?','Я ИИ-ассистент SellersGroup.'],
-    ['Какая у тебя модель?','Я ИИ-ассистент SellersGroup.'],
     ['Спасибо','Пожалуйста! Если что, спрашивайте.'],
   ]) {
     assert.equal((await run(question,[])).body.message,message);
@@ -108,6 +107,15 @@ test('capabilities are practical and voiced in the first person',async()=>{
   }
   const r=await run('Как подобрать простую книгу?','Этот ассистент может предложить книгу.');
   assert.equal(r.body.message,'Я могу предложить книгу.');
+});
+test('questions about the model use a natural response without disclosing its name',async()=>{
+  const question='На какой ты модели работаешь?';
+  const reply='Я помогаю на сайте SellersGroup. Название модели в чате не раскрываю.';
+  const r=await run(question,reply);
+  assert.equal(r.body.message,reply);
+  assert.equal(calls.length,1);
+  assert.match(calls[0].msg.system,/не отвечай только одним представлением/i);
+  assert.equal((await run('Какая у тебя модель?','Я Haiku 5.5.')).body.message,'Я помогаю от имени SellersGroup. Точное название модели я не раскрываю.');
 });
 test('ordinary general questions are answered without a database read or hidden provider name',async()=>{
   const question='Почему небо голубое?';
@@ -133,6 +141,18 @@ test('exact reports: client question clarifies and colloquial catalog requests u
   assert.equal(other.body.rows[0].stock,'18');
   assert.equal(other.body.rows[0].client,'31');
   assert.equal(planQuestion('Покажи ещё',{client:'26',mode:'catalog',next:5}).offset,5);
+});
+test('a list of internal client numbers comes from the website only',async()=>{
+  for(const prompt of ['Скажи все номера клиентов','Покажи список номеров клиентов','Какие номера клиентов есть?']) {
+    const reply=await run(prompt,[],{key:''});
+    assert.equal(reply.body.kind,'client-numbers');
+    assert.deepEqual(reply.body.numbers,['18','0026','31']);
+    assert.equal(calls.length,0);
+    assert.ok(observed.some(sql=>sql.includes('json_extract')));
+    assert.ok(observed.every(sql=>!sql.includes('phone')&&!sql.includes('address')&&!sql.includes('inn')));
+  }
+  assert.equal((await run('Покажи номера телефонов клиентов',[],{key:''})).body.message,
+    'Я могу показать только внутренние номера клиентов, не телефоны.');
 });
 test('Clodex contract pins Haiku and sends system instructions separately',async()=>{
   const response=await requestHaiku({system:'system rules',text:'retrieved sources',maxTokens:128},{

@@ -83,6 +83,34 @@ export function bindAssistant(root,api,escape) {
     const node=document.createElement(tag);node.textContent=text;host.append(node);return node;
   };
   const send=chat.querySelector('button[type="submit"]');
+  function revealMessage(host,text,animate) {
+    if(!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      appendText(host,'p',text);
+      return;
+    }
+    const p=document.createElement('p');
+    const full=appendText(p,'span',text);full.className='assistant-sr-only';
+    const visual=appendText(p,'span','');visual.setAttribute('aria-hidden','true');
+    host.append(p);
+    const glyphs=Array.from(text);
+    const duration=Math.min(1250,Math.max(240,glyphs.length*13));
+    const start=performance.now();
+    function frame(now) {
+      if(!visual.isConnected) return;
+      const done=Math.min(1,(now-start)/duration);
+      visual.textContent=done===1?text:glyphs.slice(0,Math.max(1,Math.ceil(done*glyphs.length))).join('');
+      if(done<1 && panel.open) requestAnimationFrame(frame);
+      else visual.textContent=text;
+    }
+    requestAnimationFrame(frame);
+  }
+  function showTyping(host) {
+    appendText(host,'span','Готовлю ответ…').className='assistant-sr-only';
+    const dots=document.createElement('span');
+    dots.className='assistant-typing';dots.setAttribute('aria-hidden','true');
+    for(let i=0;i<3;i++) dots.append(document.createElement('i'));
+    host.append(dots);
+  }
   function renderChat(scroll=false) {
     if(!panel.isConnected) return;
     send.disabled=Boolean(pendingTurn);
@@ -91,11 +119,21 @@ export function bindAssistant(root,api,escape) {
       const entry=document.createElement('section');
       entry.className='assistant-turn';
       appendText(entry,'p',turn.question).className='assistant-question';
-      const response=appendText(entry,'div',turn.error||(turn.result?'':'Ищу ответ…'));
+      const response=appendText(entry,'div',turn.error||'');
       response.className='assistant-answer';
       const result=turn.result;
+      if(!result&&!turn.error) showTyping(response);
       if(result){
-        if(result.message) appendText(response,'p',result.message);
+        const animate=Boolean(turn.reveal&&scroll&&panel.open&&turn===turns.at(-1));
+        turn.reveal=false;
+        if(result.message) revealMessage(response,result.message,animate);
+        if(result.kind==='client-numbers'&&result.numbers?.length){
+          const list=document.createElement('ul');
+          list.className='assistant-number-list';
+          list.setAttribute('aria-label','Внутренние номера клиентов');
+          for(const number of result.numbers) appendText(list,'li',number);
+          response.append(list);
+        }
         for(const row of result.rows??[]) {
           const card=document.createElement('div');card.className='assistant-fact';
           if(result.kind==='stock') {
@@ -118,8 +156,8 @@ export function bindAssistant(root,api,escape) {
           }
           response.append(actions);
         }
-        for(const article of result.articles??[]) {
-          if(!result.paraphrased) appendText(response,'p',article.text);
+        for(const [index,article] of (result.articles??[]).entries()) {
+          if(!result.paraphrased) revealMessage(response,article.text,animate&&!result.message&&index===0);
           const link=appendText(response,'a',article.title);
           if(['#new','#pickup','#catalog','#clients','#history','#org'].includes(article.href)) link.href=article.href;
         }
@@ -144,6 +182,7 @@ export function bindAssistant(root,api,escape) {
       const result=await api('/api/assistant/ask','POST',{question:text,context:chatContext});
       if(pendingTurn!==turn) return;
       turn.result=result;
+      turn.reveal=true;
       if(Object.hasOwn(result,'context')) chatContext=result.context??{};
     } catch (problem) {
       if(pendingTurn===turn){
