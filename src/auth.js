@@ -71,7 +71,7 @@ async function ipKey(request,scope) {
   const ip=request.headers.get('CF-Connecting-IP') || 'local';
   return scope+':'+await digest(ip);
 }
-async function countAttempt(db,key,seconds) {
+export async function countAttempt(db,key,seconds) {
   return db.prepare(`INSERT INTO attempts VALUES (?, 1, ?)
     ON CONFLICT(key) DO UPDATE SET
     count = CASE WHEN attempts.expires <= ? THEN 1 ELSE attempts.count + 1 END,

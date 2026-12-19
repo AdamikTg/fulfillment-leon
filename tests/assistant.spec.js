@@ -63,3 +63,41 @@ test('approved SVG launcher, desktop panel, mobile sheet and read-only inventory
   expect(external).toEqual([]);
   expect(catalogMethods).toEqual(['GET','GET','GET','GET']);
 });
+
+test('chat requests stay on the site and show cited help and factual results',async ({page})=>{
+  const questions=[];
+  await page.route('**/api/session',route=>route.fulfill({json:{signedIn:true,role:'staff'}}));
+  await page.route('**/api/workspace',route=>route.fulfill({json:{clients:[],org:null,numbers:{invoice:'001',act:'001'}}}));
+  await page.route('**/api/assistant/ask',route=>{
+    expect(route.request().method()).toBe('POST');
+    const question=route.request().postDataJSON().question;
+    questions.push(question);
+    if(question.includes('остаток')) return route.fulfill({json:{kind:'stock',rows:[{name:'Тестовая коробка',client:'07',stock:'0'}],articles:[]}});
+    return route.fulfill({json:{kind:'faq',articles:[{text:'Откройте «Историю» и нажмите «Скачать».',title:'История: скачивание PDF',href:'#history'}]}});
+  });
+  await page.goto('/');
+  const launcher=page.getByRole('button',{name:'ИИ-ассистент',exact:true});
+  await launcher.click();
+  const dialog=page.getByRole('dialog',{name:'ИИ-ассистент'});
+  const chat=dialog.getByRole('textbox',{name:'Вопрос по фулфилменту'});
+  await expect(chat).toBeVisible();
+  expect(questions).toEqual([]);
+  await chat.fill('Как скачать счёт?');
+  await dialog.getByRole('button',{name:'Отправить вопрос'}).click();
+  await expect(dialog.getByText('Откройте «Историю» и нажмите «Скачать».')).toBeVisible();
+  await expect(dialog.getByRole('link',{name:'История: скачивание PDF'})).toHaveAttribute('href','#history');
+  await page.setViewportSize({width:390,height:844});
+  await chat.fill('Какой остаток коробки у клиента №07?');
+  await chat.press('Enter');
+  await expect(dialog.getByText('Клиент №07 · Остаток: 0 шт.')).toBeVisible();
+  await expect(dialog.getByText('Тестовая коробка')).toBeVisible();
+  expect(questions).toHaveLength(2);
+  await dialog.getByRole('button',{name:'Закрыть ассистента'}).click();
+  await launcher.click();
+  await expect(dialog.locator('.assistant-conversation')).toBeEmpty();
+});
+
+test('server endpoint requires a workspace session',async ({request})=>{
+  const response=await request.post('/api/assistant/ask',{data:{question:'Как скачать счёт?'}});
+  expect(response.status()).toBe(401);
+});

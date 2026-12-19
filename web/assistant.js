@@ -4,21 +4,27 @@ import { normalizeProductName } from '../src/catalog.js';
 const aiIcon='<svg class="assistant-icon" aria-hidden="true" focusable="false" width="25" height="24" viewBox="0 0 25 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.55" d="M5.2 2.8h14.6a3.7 3.7 0 0 1 3.7 3.7v8a3.7 3.7 0 0 1-3.7 3.7h-9.2L5.5 22v-3.8h-.3a3.7 3.7 0 0 1-3.7-3.7v-8a3.7 3.7 0 0 1 3.7-3.7Z"/><path stroke-width="1.45" d="m7.4 13.9 2.8-6.5 2.8 6.5m-4.6-2.2h3.6m4.3-4.3v6.5"/></svg>';
 const closeIcon='<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m5 5 8 8m0-8-8 8"/></svg>';
 const searchIcon='<svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><circle cx="7.5" cy="7.5" r="4.3"/><path d="m10.6 10.6 3.7 3.7"/></svg>';
+const sendIcon='<svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14V4M4.6 8.4 9 4l4.4 4.4"/></svg>';
 const arrow='<svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 9h11m-4-4 4 4-4 4"/></svg>';
 
 export const assistantLauncher=()=>'<button class="btn assistant-launch" id="assistant-launch" type="button" aria-label="ИИ-ассистент" aria-haspopup="dialog" aria-controls="assistant-panel" aria-expanded="false">'+aiIcon+'<span>ИИ-ассистент</span></button>';
 
 export const assistantPanel=()=>'<dialog id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title"><div class="assistant-shell">'+
-  '<header class="assistant-head">'+aiIcon+'<div><h2 id="assistant-title">ИИ-ассистент</h2><p class="muted">Фулфилмент</p></div>'+
+  '<header class="assistant-head">'+aiIcon+'<div><h2 id="assistant-title">ИИ-ассистент</h2><p class="muted">Haiku 5.5 · фулфилмент</p></div>'+
   '<button class="btn flat assistant-close" type="button" aria-label="Закрыть ассистента" autofocus>'+closeIcon+'</button></header>'+
-  '<div class="assistant-body"><p>Здесь можно быстро найти остаток или перейти к работе с документами.</p>'+
+  '<div class="assistant-body"><p>Спросите про документы, остатки или статус забора.</p>'+
   '<div class="assistant-options"><button class="btn assistant-option" type="button" data-assistant-find>'+searchIcon+'Найти остаток товара'+arrow+'</button>'+
   '<a class="btn assistant-option" href="#pickup">Открыть заборы'+arrow+'</a><a class="btn assistant-option" href="#history">Открыть историю документов'+arrow+'</a></div>'+
+  '<div class="assistant-conversation" role="log" aria-label="Ответы ассистента"></div>'+
   '<p id="assistant-status" class="assistant-status" role="status" aria-live="polite"></p><ul class="assistant-results" aria-label="Найденные товары" hidden></ul></div>'+
-  '<form class="assistant-form" role="search"><label for="assistant-query">Поиск по каталогу</label><div class="assistant-input-row">'+
+  '<form id="assistant-chat" class="assistant-form"><label for="assistant-question">Вопрос по фулфилменту</label><div class="assistant-input-row">'+
+  '<input id="assistant-question" class="input" placeholder="Например: как скачать счёт?" maxlength="300" autocomplete="off" required>'+
+  '<button class="btn primary" type="submit" aria-label="Отправить вопрос">'+sendIcon+'</button></div>'+
+  '<p class="muted">Haiku через Clodex получает только подходящие выдержки и выбранные данные по вопросу. Сами записи не меняются.</p></form>'+
+  '<form id="assistant-catalog" class="assistant-form" role="search" hidden><label for="assistant-query">Поиск по каталогу</label><div class="assistant-input-row">'+
   '<input id="assistant-query" class="input" placeholder="Название, артикул или № клиента" maxlength="160" autocomplete="off" required>'+
   '<button class="btn primary" type="submit" aria-label="Искать">'+searchIcon+'</button></div>'+
-  '<p class="muted">Пока доступен поиск по каталогу. ИИ-чат и разбор фото не включены.</p></form></div></dialog>';
+  '<button type="button" class="btn flat assistant-back">Вернуться к вопросу</button></form></div></dialog>';
 
 const fold=value=>normalizeProductName(value??'').toLocaleLowerCase('ru').replaceAll('ё','е');
 const clientCode=value=>value.replace(/^0+(?=[0-9])/,'');
@@ -27,17 +33,32 @@ export function bindAssistant(root,api,escape) {
   const launch=root.querySelector('#assistant-launch');
   const status=panel.querySelector('#assistant-status');
   const results=panel.querySelector('.assistant-results');
-  const form=panel.querySelector('form');
+  const form=panel.querySelector('#assistant-catalog');
+  const chat=panel.querySelector('#assistant-chat');
+  const question=chat.querySelector('input');
+  const conversation=panel.querySelector('.assistant-conversation');
   const query=form.querySelector('input');
   let generation=0;
+  let chatGeneration=0;
+  function showCatalog(mode,focus=true) {
+    form.hidden=!mode; chat.hidden=mode;
+    if(!mode) {results.hidden=true;status.textContent='';}
+    if(focus) (mode?query:question).focus();
+  }
   launch.onclick=()=>{
     panel.showModal();
     launch.setAttribute('aria-expanded','true');
   };
   panel.querySelector('.assistant-close').onclick=()=>panel.close();
-  panel.querySelector('[data-assistant-find]').onclick=()=>query.focus();
+  panel.querySelector('[data-assistant-find]').onclick=()=>showCatalog(true);
+  panel.querySelector('.assistant-back').onclick=()=>showCatalog(false);
   panel.addEventListener('close',()=>{
     generation++;
+    chatGeneration++;
+    conversation.replaceChildren();
+    chat.reset();
+    chat.querySelector('button').disabled=false;
+    showCatalog(false,false);
     launch.setAttribute('aria-expanded','false');
     form.reset();
     form.querySelector('button').disabled=false;
@@ -49,6 +70,59 @@ export function bindAssistant(root,api,escape) {
   panel.addEventListener('click',event=>{
     if(event.target===panel || event.target.closest('a')) panel.close();
   });
+  const appendText=(host,tag,text)=>{
+    const node=document.createElement(tag);node.textContent=text;host.append(node);return node;
+  };
+  chat.onsubmit=async event=>{
+    event.preventDefault();
+    const text=question.value.trim();
+    if(!text) {question.focus();return;}
+    const run=++chatGeneration;
+    const button=chat.querySelector('button');
+    button.disabled=true;
+    const entry=document.createElement('section');
+    entry.className='assistant-turn';
+    appendText(entry,'p',text).className='assistant-question';
+    const response=appendText(entry,'div','Ищу сведения…');
+    response.className='assistant-answer';
+    conversation.append(entry);
+    while(conversation.children.length>8) conversation.firstElementChild.remove();
+    question.value='';
+    entry.scrollIntoView({block:'end'});
+    try {
+      const result=await api('/api/assistant/ask','POST',{question:text});
+      if(!panel.isConnected||!panel.open||run!==chatGeneration) return;
+      response.replaceChildren();
+      if(result.message) appendText(response,'p',result.message);
+      for(const row of result.rows??[]) {
+        const card=document.createElement('div');card.className='assistant-fact';
+        if(result.kind==='stock') {
+          appendText(card,'strong',row.name);
+          appendText(card,'p',(row.client?'Клиент №'+row.client+' · ':'')+'Остаток: '+(row.stock===null?'не указан':row.stock+' шт.'));
+        } else {
+          appendText(card,'strong','Заявка №'+row.number+': '+row.stage);
+          if(row.collected!==null) appendText(card,'p','Количество при заборе: '+row.collected+(row.unit?' '+row.unit:''));
+        }
+        response.append(card);
+      }
+      if(result.more) appendText(response,'p','Показаны первые 5. Уточните товар или артикул.');
+      for(const article of result.articles??[]) {
+        appendText(response,'p',article.text);
+        const link=appendText(response,'a',article.title);
+        if(['#new','#pickup','#catalog','#clients','#history','#org'].includes(article.href)) link.href=article.href;
+      }
+    } catch (problem) {
+      if(panel.isConnected&&panel.open&&run===chatGeneration){
+        response.textContent=problem?.error||'Не удалось получить ответ. Попробуйте ещё раз.';
+        if(!question.value) question.value=text;
+      }
+    } finally {
+      if(run===chatGeneration&&panel.isConnected&&panel.open){
+        button.disabled=false;
+        response.scrollIntoView({block:'nearest'});
+      }
+    }
+  };
   form.onsubmit=async event=>{
     event.preventDefault();
     const raw=query.value.trim(), key=fold(raw);

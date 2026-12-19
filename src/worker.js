@@ -1,3 +1,4 @@
+import { answerAssistant } from './assistant-rag.js';
 import { CATALOG_BYTE_LIMIT, CATALOG_LIMIT, sanitizeProduct } from './catalog.js';
 import { authenticate, digest, fail, handleAuth, json, roleLoginEnabled, setting } from './auth.js';
 import { clean, inspectRows, MAX_ROWS, TYPES, dateText } from './shared.js';
@@ -127,7 +128,8 @@ async function api(request, env, url) {
     const origin=request.headers.get('Origin');
     if(origin && origin!==url.origin && origin!==env.SITE_ORIGIN) return fail('Запрос отклонён.',403);
     if(!request.headers.get('Content-Type')?.startsWith('application/json')) return fail('Ожидается JSON.',415);
-    const bodyLimit=path==='/api/catalog' ? CATALOG_BYTE_LIMIT+1024 :
+    const bodyLimit=path==='/api/assistant/ask' ? 2048 :
+      path==='/api/catalog' ? CATALOG_BYTE_LIMIT+1024 :
       path==='/api/issue' || path==='/api/preview' ? 524288 : 200000;
     if(Number(request.headers.get('Content-Length'))>bodyLimit) return fail('Слишком много данных.',413);
     try {
@@ -145,6 +147,7 @@ async function api(request, env, url) {
   if(path==='/api/session' && method==='GET') return json({signedIn:!!session,first:session?.first || false,role:session?.role || null,roleLogin:roleLoginEnabled(env)});
   if(!session) return fail('Войдите, чтобы продолжить.',401);
   if(session.first) return fail('Смените временный пароль, чтобы продолжить.',403);
+  if(path==='/api/assistant/ask' && method==='POST') return answerAssistant(request,env,body);
   if(path==='/api/catalog' && method==='GET') {
     return json(JSON.parse(await setting(DB,'catalog') || 'null') || {version:null,products:[]});
   }
