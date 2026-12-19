@@ -1,5 +1,6 @@
 import { normalizeProductName, productErrors } from '../src/catalog.js';
 import { clean } from '../src/shared.js';
+import { stockIssues, withStock } from './catalog-stock.js';
 
 const nameHeaders=[
   'наименование товара','название товара','наименование продукции','наименование позиции','название позиции',
@@ -40,10 +41,12 @@ export function readCatalog(workbook) {
       const name=findColumn(headers,nameHeaders);
       if(name===-1) continue;
       const sku=findColumn(headers,skuHeaders);
+      const client=findColumn(headers,['номер клиента']);
+      const stock=findColumn(headers,['остаток шт','остаток в штуках','остаток']);
       const items=rows.slice(index+1);
       const count=items.filter(row=>row.values[name]).length;
       const score=(sku!==-1?2:0)+(headers[name]!=='товары' && headers[name]!=='товар'?1:0);
-      if(!bestHeader || score>bestHeader.score) bestHeader={items,name,sku,count,score};
+      if(!bestHeader || score>bestHeader.score) bestHeader={items,name,sku,client,stock,count,score};
     }
     if(bestHeader && (!selected || bestHeader.count>selected.count ||
       (bestHeader.count===selected.count && bestHeader.score>selected.score))) selected=bestHeader;
@@ -58,6 +61,7 @@ export function readCatalog(workbook) {
     if(!readableSheets && sheetError) throw sheetError;
     throw Error('Не нашли названия товаров. Добавьте заголовок «Название» или «Наименование» над названиями и загрузите файл снова.');
   }
+  const stockMode=selected.client>=0 && selected.stock>=0;
   const products=[];
   const issues=[];
   for(const row of selected.items) {
@@ -65,7 +69,12 @@ export function readCatalog(workbook) {
     if(!product.name && !product.sku) continue;
     const errors=productErrors(product);
     if(errors.length) issues.push('Строка '+row.number+': '+errors.join(', ')+'.');
-    else products.push(product);
+    else if(stockMode) {
+      const client=row.values[selected.client]||'',stock=row.values[selected.stock]||'';
+      const bad=stockIssues(client,stock);
+      if(bad.length) issues.push('Строка '+row.number+': '+bad.join(', ')+'.');
+      else products.push(withStock(product,client,stock));
+    } else products.push(product);
   }
-  return {products,issues};
+  return {products,issues,stockMode};
 }

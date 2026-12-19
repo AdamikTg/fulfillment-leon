@@ -1,19 +1,21 @@
 import { CATALOG_BYTE_LIMIT, CATALOG_LIMIT, normalizeProductName } from '../src/catalog.js';
 import { DEFAULT_UNIT } from '../src/shared.js';
 import { readCatalog } from './catalog-import.js';
+import { mergeStock, stockFields, stockIssues, withStock } from './catalog-stock.js';
 
 const importLabel='Загрузить Excel / Google Таблицы';
 const matches=(item,query)=>normalizeProductName(item.name).toLocaleLowerCase('ru').includes(normalizeProductName(query).toLocaleLowerCase('ru')) ||
-  item.sku.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'));
+  item.sku.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')) ||
+  (/^#?[0-9]+$/.test(query.trim()) && stockFields(item).client.replace(/^0+/,'')===query.trim().replace(/^#?0*/,''));
 
 export function createCatalog({api,dialog,openDialog,escape,field,button,displayError,msg,showNotice}) {
   async function render(host) {
     host.innerHTML='<section class="subpage" aria-label="Общий каталог"><div class="list-toolbar">'+
-      field('catalog-search','Поиск товара','',{placeholder:'Название или артикул…'})+
+      field('catalog-search','Поиск товара','',{placeholder:'Название, артикул или № клиента…'})+
       button(importLabel,{id:'upload-catalog'})+button('Добавить товар',{id:'add-product',className:'primary'})+
       '</div><div class="table-viewport" tabindex="0" role="region" aria-label="Таблица каталога"><table class="list catalog-table"><thead><tr>'+
-      '<th scope="col">Название</th><th scope="col">Артикул</th><th scope="col">Действия</th></tr></thead>'+
-      '<tbody><tr><td class="empty" colspan="3">Загрузка…</td></tr></tbody></table></div><p class="error" role="status" hidden></p></section>';
+      '<th scope="col">Название</th><th scope="col">Артикул</th><th scope="col">№ клиента</th><th scope="col">Остаток, шт.</th><th scope="col">Действия</th></tr></thead>'+
+      '<tbody><tr><td class="empty" colspan="5">Загрузка…</td></tr></tbody></table></div><p class="error" role="status" hidden></p></section>';
     const search=host.querySelector('#catalog-search');
     const listing=host.querySelector('tbody');
     const upload=host.querySelector('#upload-catalog');
@@ -25,10 +27,11 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
       function update() {
         const products=current.products.map((item,index)=>({item,index})).filter(({item})=>matches(item,search.value));
         listing.innerHTML=products.length ? products.map(({item,index})=>'<tr><td>'+escape(item.name)+'</td><td>'+escape(item.sku || '—')+
+          '</td><td>'+escape(stockFields(item).client||'—')+'</td><td>'+escape(stockFields(item).stock||'—')+
           '</td><td><div class="catalog-row-actions"><button type="button" class="btn flat" data-edit="'+index+
           '" aria-label="Изменить '+escape(item.name)+'">Изменить</button><button type="button" class="btn flat" data-delete="'+index+
           '" aria-label="Удалить '+escape(item.name)+'">Удалить</button></div></td></tr>').join('') :
-          '<tr><td class="empty" colspan="3">'+(current.products.length?'Товары не найдены.':'Каталог пуст. Добавьте товар или загрузите Excel.')+'</td></tr>';
+          '<tr><td class="empty" colspan="5">'+(current.products.length?'Товары не найдены.':'Каталог пуст. Добавьте товар или загрузите Excel.')+'</td></tr>';
       }
       search.oninput=update;
       upload.onclick=()=>openImport(current,host);
@@ -69,6 +72,8 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
     openDialog(item?'Изменить товар':'Добавить товар','<form>'+
       field('product-name','Название',item?.name,{required:true,max:240})+
       field('product-sku','Артикул',item?.sku,{max:200})+
+      field('product-client','Номер клиента',stockFields(item).client,{max:10})+
+      field('product-stock','Остаток, шт.',stockFields(item).stock,{max:12})+
       '<p class="error" role="status" hidden></p><div class="form-actions">'+
       button('Сохранить товар',{type:'submit',className:'primary'})+'</div></form>');
     const form=dialog.querySelector('form');
@@ -80,8 +85,11 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
         displayError(form.querySelector('.error[role="status"]'),'Введите название товара.');
         return;
       }
+      const client=form.querySelector('#product-client').value.trim(),stock=form.querySelector('#product-stock').value.trim();
+      const errors=(client!==''||stock!=='')?stockIssues(client,stock):[];
+      if(errors.length) {displayError(form.querySelector('.error[role="status"]'),errors.join(', ')+'.');return;}
       const products=current.products.slice();
-      products[index]={unit:'',extra:[],...item,name,sku:form.querySelector('#product-sku').value.trim()};
+      products[index]=withStock({unit:'',extra:[],...item,name,sku:form.querySelector('#product-sku').value.trim()},client,stock);
       void saveProducts(current,host,products,form,item?'Товар обновлён.':'Товар добавлен.');
     };
   }
@@ -102,7 +110,7 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
   function openImport(current,host) {
     const replacing=Boolean(current.products.length);
     openDialog(importLabel,'<form id="catalog-import"><p class="muted">До '+CATALOG_LIMIT+
-      ' товаров. Названия и артикулы определяются автоматически.</p>'+
+      ' товаров. Для обновления остатков добавьте столбцы «Номер клиента» и «Остаток, шт.».</p>'+
       '<div class="field"><label for="catalog-file">Файл Excel</label>'+
       '<input class="input file-input" id="catalog-file" type="file" accept=".xlsx,.xls"></div>'+
       '<p id="catalog-import-status" class="muted" role="status" hidden></p>'+
@@ -151,7 +159,7 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
         const {readWorkbook}=await import('./spreadsheet.js');
         const result=readCatalog(await readWorkbook(selected,{catalog:true}));
         if(!isCurrent()) return;
-        const {products:found,issues:invalid}=result;
+        const {products:found,issues:invalid,stockMode}=result;
         displayError(status,'Найдено товаров: '+found.length+'.');
         if(invalid.length) {
           issues.innerHTML='<ul class="error">'+invalid.map(line=>'<li>'+escape(line)+'</li>').join('')+'</ul>';
@@ -159,19 +167,21 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
           return;
         }
         if(!found.length) throw Error('Под заголовком названия нет товаров.');
-        if(found.length>CATALOG_LIMIT) throw Error('Максимум '+CATALOG_LIMIT+' товаров.');
-        if(new TextEncoder().encode(JSON.stringify({version:current.version,products:found})).length>CATALOG_BYTE_LIMIT) {
+        products=stockMode?mergeStock(current.products,found):found;
+        if(products.length>CATALOG_LIMIT) throw Error('Максимум '+CATALOG_LIMIT+' товаров.');
+        if(new TextEncoder().encode(JSON.stringify({version:current.version,products})).length>CATALOG_BYTE_LIMIT) {
           throw Error('Каталог слишком большой. Сократите длинные названия.');
         }
-        products=found;
-        if(!replacing) {
+        if(!replacing && !stockMode) {
           await save();
           return;
         }
-        displayError(status,'Найдено товаров: '+products.length+'. При замене текущий каталог из '+current.products.length+' товаров будет удалён.');
-        preview.innerHTML='<table class="list catalog-preview-table"><caption>Первые '+Math.min(products.length,5)+' из '+products.length+'</caption>'+
-          '<thead><tr><th>Название</th><th>Артикул</th></tr></thead><tbody>'+
-          products.slice(0,5).map(item=>'<tr><td>'+escape(item.name)+'</td><td>'+escape(item.sku || '—')+'</td></tr>').join('')+
+        submit.textContent=stockMode?'Обновить остатки':'Заменить каталог';
+        displayError(status,stockMode?'Остатки для '+found.length+' позиций. После обновления в каталоге: '+products.length+'. Остальные товары сохранятся.':
+          'Найдено товаров: '+products.length+'. При замене текущий каталог из '+current.products.length+' товаров будет удалён.');
+        preview.innerHTML='<table class="list catalog-preview-table"><caption>Первые '+Math.min((stockMode?found:products).length,5)+' из '+(stockMode?found:products).length+'</caption>'+
+          '<thead><tr><th>Название</th><th>Артикул</th><th>№ клиента</th><th>Остаток, шт.</th></tr></thead><tbody>'+
+          (stockMode?found:products).slice(0,5).map(item=>'<tr><td>'+escape(item.name)+'</td><td>'+escape(item.sku || '—')+'</td><td>'+escape(stockFields(item).client||'—')+'</td><td>'+escape(stockFields(item).stock||'—')+'</td></tr>').join('')+
           '</tbody></table>';
         preview.hidden=submit.hidden=submit.disabled=false;
       } catch(problem) {
@@ -187,7 +197,7 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
   }
 
   async function pick(addPositions) {
-    openDialog('Выбрать из каталога',field('catalog-picker-search','Поиск товара','',{placeholder:'Название или артикул…'})+
+    openDialog('Выбрать из каталога',field('catalog-picker-search','Поиск товара','',{placeholder:'Название, артикул или № клиента…'})+
       '<div id="catalog-picker-list" class="results" role="group" aria-label="Товары"><p class="muted">Загрузка…</p></div>'+
       '<p class="error" id="catalog-picker-error" role="status" hidden></p><div class="form-actions">'+
       '<button type="button" class="btn primary" id="catalog-add" disabled>Добавить выбранные (0)</button></div>');
@@ -213,7 +223,7 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
         const found=products.map((item,index)=>({item,index})).filter(({item})=>matches(item,input.value));
         list.innerHTML=found.length ? found.map(({item,index})=>'<label class="result catalog-choice"><input type="checkbox" value="'+index+'"'+
           (selected.has(index)?' checked':'')+'><span>'+escape(item.name)+
-          (item.sku?'<small>Артикул '+escape(item.sku)+'</small>':'')+'</span></label>').join('') :
+          (item.sku?'<small>Артикул '+escape(item.sku)+'</small>':'')+(stockFields(item).client?'<small>Клиент №'+escape(stockFields(item).client)+'</small>':'')+'</span></label>').join('') :
           '<p class="muted">Товары не найдены.</p>';
       }
       input.oninput=update;
