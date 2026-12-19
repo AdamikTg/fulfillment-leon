@@ -203,22 +203,34 @@ test('route never sends the literal customer number and rejects unknown operatio
   assert.equal(reply.body.context.client,'26');
   assert.ok(observed.every(sql=>!/^DELETE/.test(sql)));
 });
-test('known stock starts reading in parallel and returns the full list in one request',async()=>{
-  let allow;
-  const gate=new Promise(resolve=>{allow=resolve;});
-  let routingStarted;
-  const started=new Promise(resolve=>{routingStarted=resolve;});
+test('known stock skips remote routing and still returns the complete expandable list',async()=>{
+  let routed=false;
   const products=Array.from({length:7},(_,i)=>({name:'Товар '+i,sku:'box-'+i,extra:[['Номер клиента','26'],['Остаток, шт.','12']]}));
-  const pending=run('Найди товары клиента 26',[],{products,router:async()=>{routingStarted();await gate;return {operation:'catalog'};}});
-  await started;
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.ok(observed.some(sql=>sql.includes('SELECT value FROM settings')));
-  allow();
-  const reply=await pending;
+  const reply=await run('Найди товары клиента 26',[],{products,router:async()=>{routed=true;}});
+  assert.equal(routed,false);
   assert.equal(reply.body.rows.length,5);
   assert.equal(reply.body.remaining.length,2);
   assert.equal(reply.body.total,7);
   assert.deepEqual(calls,[]);
+});
+test('client counts answer directly with units and positions, keeping unknown stock distinct',async()=>{
+  const products=[...sample,{name:'Ещё позиция',extra:[['Номер клиента','26']]}];
+  for(const phrase of ['Сколько товаров у клиента 26?', 'Сколько у клиента под номером 26 ещё осталось товаров?', 'Сколько товаров у 26 клиента?']) {
+    let routed=false;
+    const reply=await run(phrase,[],{products,router:async()=>{routed=true;}});
+    assert.equal(reply.body.kind,'stock');
+    assert.match(reply.body.message,/33 шт.*Позиций в каталоге: 3.*Без указанного остатка: 1/);
+    assert.deepEqual(calls,[]);
+    assert.equal(routed,false);
+  }
+  const clarify=await run('Сколько товаров у клиента?',[]);
+  assert.equal(clarify.body.context.awaiting,'stock-count');
+  assert.match((await run('26',[],{context:clarify.body.context})).body.message,/33 шт/);
+  const first=await run('Покажи товары клиента 26',[]);
+  assert.match((await run('А сколько у него всего штук?',[],{context:first.body.context})).body.message,/33 шт/);
+  assert.match((await run('Сколько товаров у клиента 26?',[],{products:[products.at(-1)]})).body.message,/остатки не указаны/);
+  assert.match((await run('Сколько товаров у клиента 26?',[],{products:[sample[0]]})).body.message,/0 шт/);
+  assert.equal((await run('Сколько шуруповёртов осталось у клиента 26?',[])).body.rows[0].stock,'0');
 });
 test('rolling memory keeps the last 20 context turns, not warehouse rows',()=>{
   const turns=Array.from({length:24},(_,i)=>({question:'Как устроен каталог: пример '+i,result:{kind:'faq',message:'Отдельный ответ '+i}}));

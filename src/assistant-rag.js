@@ -33,7 +33,7 @@ const clientCode=str=>String(str).replace(/^0+(?=[0-9])/,'');
 const lookupLimit=5;
 const busy='Сейчас не получилось ответить. Попробуйте ещё раз.';
 const noSource='Не нашёл этого в справке. Что именно хотите сделать на сайте?';
-const forwardClient=/(?:^|[^\p{L}\p{N}])клиент[а-я]*\s*(?:№|#|номер)?\s*(\d{1,10})(?!\d)/u;
+const forwardClient=/(?:^|[^\p{L}\p{N}])клиент[а-я]*\s*(?:№|#|номер|под\s+номером)?\s*(\d{1,10})(?!\d)/u;
 const reverseClient=/(?:^|[^\p{L}\p{N}])(?:№|#)?\s*(\d{1,10})(?:\s*[-–](?:го|му|й|ый|ому))?\s*(?:по\s+)?клиент[а-я]*(?![а-я])/u;
 const validClient=code=>typeof code==='string' && /^\d{1,10}$/.test(code) && /[1-9]/.test(code);
 const how=/^(?:(?:привет|здравствуйте|добрый день)\s*[,!.]?\s*)?(?:как|где)\s+(?:найти|узна|смотр|посмотр|провер|меня|измен|ввести|указать|обнов)/u;
@@ -99,6 +99,16 @@ export function planQuestion(question,context={}) {
   if(previous && context.mode==='catalog' && /^(?:а\s+)?(?:покажи\s+)?(?:еще|дальше|следующие)[?.!\s]*$/u.test(clean) && Number.isInteger(context.next) && context.next>=lookupLimit && context.next<=1000 && context.next%lookupLimit===0) {
     return {kind:'stock',client:previous,product:[],listOnly:true,offset:context.next,hits};
   }
+  const supplied = context.awaiting==='stock-count' && clean.match(/^(?:(?:а\s+)?(?:по|у|для)\s+)?(?:№|#)?\s*(\d{1,10})[.!?\s]*$/u)?.[1];
+  const countWording=/сколько|количество|число/u.test(clean) && /товар|остат|позиц|штук|единиц|остал/u.test(clean);
+  const countTerms=words(clean.replace(forwardClient,' ').replace(reverseClient,' '));
+  const countOnlyWords=/^(?:а|и|ну|сколько|количество|число|всего|еще|сейчас|есть|суммарно|сумма|итого|у|в|на|по|для|этого|него|нее|ним|ней|там|укажи|скажи|покажи|посчитай|пожалуйста|узнай|проверь|записано|значится|быстро|шт|товар[а-я]*|остат[а-я]*|позиц[а-я]*|штук[а-я]*|единиц[а-я]*|клиент[а-я]*|склад[а-я]*|каталог[а-я]*|остал[а-я]*|налич[а-я]*)$/u;
+  if(validClient(supplied)||(countWording && !how.test(clean) && countTerms.every(word=>countOnlyWords.test(word)))) {
+    const client=validClient(supplied)?clientCode(supplied):explicit||previous;
+    if(client) return {kind:'stock',client,product:[],listOnly:true,offset:0,hits,count:true};
+    if(/клиент/u.test(clean) || refersBack)
+      return {kind:'clarify',awaiting:'stock-count',message:'Напишите внутренний номер клиента, и я проверю количество по каталогу.'};
+  }
   const rememberedList=Boolean(previous&&refersBack&&/что\s+(?:у\s+него\s+)?(?:еще\s+)?остал|у\s+него\s+что\s+(?:еще\s+)?остал|(?:его|ее)\s+товар/u.test(clean));
   if(short || rememberedList || ((explicit||previous) && smallFollow) || (bareList && (!isStock || /\b(?:все|какие)\b/u.test(clean)))) {
     return {kind:'stock',client:explicit||previous,product:[],listOnly:true,offset:0,hits};
@@ -108,7 +118,7 @@ export function planQuestion(question,context={}) {
     const sku=clean.match(/(?:артикул[а-я]*|sku)\s*[№#: ]*([a-zа-я0-9_.\/-]+)/iu)?.[1];
     const target=clean.replace(forwardClient,' ').replace(reverseClient,' ').replace(/(?:для|\bу)\s*№?\s*\d{1,10}(?:-го)?\s*$/u,' ')
       .replace(/артикул[а-я]*|\bsku\b/gu,'').replace(/["«»?]/gu,'');
-    const product=words(target).filter(word=>!/(?:^(?:а|ну|там|сколько|какой|какие|каков|на|для|по|в|у|из|же|и|ли|или|к|всех|номер|мне|есть|сейчас|покажи|какая|штук|шт|всего|пожалуйста|мой|моего|этого|осталось|привет|здравствуйте|да|нет|него|неё|нее|найди|весь|все|где|быстро)$|^(?:остат|товар|клиент|налич|сказ|остал|каталог|смотр|проверь|записан))/u.test(word));
+    const product=words(target).filter(word=>!/(?:^(?:а|ну|там|сколько|какой|какие|каков|на|для|по|в|у|из|же|и|ли|или|к|всех|номер|мне|есть|сейчас|еще|покажи|какая|штук|шт|всего|пожалуйста|мой|моего|этого|осталось|привет|здравствуйте|да|нет|него|неё|нее|найди|весь|все|где|быстро)$|^(?:остат|товар|клиент|налич|сказ|остал|каталог|смотр|проверь|записан))/u.test(word));
     if(sku||client||product.length) return {kind:'stock',client,sku,product,listOnly:!sku&&!product.length,offset:0,hits};
   }
   if(explicit && !/(?:счет|акт|документ|добав|созда|редактир|накладн|забор|заявк)/u.test(clean)) {
@@ -400,7 +410,8 @@ const routeOperations = Object.freeze({
 });
 function canRoute(question,plan,prior) {
   if(plan.kind==='contextual') return validClient(prior.client);
-  if(['stock-by-client','client-numbers','stock','pickup','clarify','faq'].includes(plan.kind)) return true;
+  if(plan.awaiting==='stock-count') return false;
+  if(['clarify','faq'].includes(plan.kind)) return true;
   return plan.kind==='general' && /клиент|остат|склад|каталог|товар|у кого|заявк|что там по/u.test(normalize(question));
 }
 function routerText(question) {
@@ -457,14 +468,6 @@ function applyOperation(question,prior,plan,decision) {
     default:return plan;
   }
 }
-function prepareRead(env,plan) {
-  switch(plan.kind){
-    case 'stock-by-client':return answerStockByClient(env,plan);
-    case 'client-numbers':return knownClientNumbers(env);
-    case 'stock':case 'pickup':return collectRecords(env.DB,plan);
-    default:return Promise.resolve(null);
-  }
-}
 export async function answerAssistant(request,env,body,{ask=requestHaiku,router=decideOperation}={}) {
   if(typeof body.question!=='string' || !body.question.trim() || body.question.length>300) return fail('Введите вопрос до 300 символов.',422);
   const prior=body.context&&typeof body.context==='object'?body.context:{};
@@ -479,7 +482,6 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
   if(plan.kind==='refuse') return json({kind:'note',message:plan.message});
   if(plan.kind==='off-topic') return json({kind:'note',message:'Я таким не занимаюсь. Помогаю только с вопросами по фулфилменту.'});
   const available=Boolean(env.CLODEX_API_KEY?.trim()) && env.CLODEX_WEB_ASSISTANT_ENABLED!=='0';
-  let prepared=null;
   if(available) {
     const session=await sessionKey(request);
     if(!session) return fail('Войдите, чтобы продолжить.',401);
@@ -488,11 +490,7 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
       return fail('Достигнут лимит запросов к ассистенту. Попробуйте позже.',429);
     }
     if(canRoute(body.question,plan,prior) && !(plan.kind==='faq'&&(plan.followup||safeIntent(body.question,plan).preferred))) {
-      const [decision,material]=await Promise.all([
-        Promise.resolve().then(()=>router(body.question,prior,plan,env,{recent})).catch(()=>null),
-        prepareRead(env,plan),
-      ]);
-      prepared=material;
+      const decision=await Promise.resolve().then(()=>router(body.question,prior,plan,env,{recent})).catch(()=>null);
       plan=applyOperation(body.question,prior,plan,decision);
     }
   }
@@ -501,9 +499,9 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
     return available?answerRecall(ask,env,recall):json({kind:'note',message:recallFallback(recall)});
   }
   if(plan.kind==='social') return available?answerSocial(ask,env,body.question,plan,recent):json({kind:'note',message:plan.message});
-  if(plan.kind==='stock-by-client') return prepared??answerStockByClient(env,plan);
+  if(plan.kind==='stock-by-client') return answerStockByClient(env,plan);
   if(plan.kind==='client-numbers') {
-    const numbers=prepared??await knownClientNumbers(env);
+    const numbers=await knownClientNumbers(env);
     return json({kind:'client-numbers',numbers,message:numbers.length?
       'Внутренние номера клиентов из карточек и каталога ('+numbers.length+').':'В карточках и каталоге пока нет внутренних номеров клиентов.'});
   }
@@ -512,11 +510,21 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
   if(!available) return fail('Ассистент пока недоступен. Обычный поиск по каталогу работает.',503);
   const {DB:db}=env;
   if(['general','about-model','contextual'].includes(plan.kind)) return generalAnswer(ask,env,body.question,plan.kind==='about-model',recent);
-  const records=plan.kind==='faq'?null:(prepared??await collectRecords(db,plan));
+  const records=plan.kind==='faq'?null:await collectRecords(db,plan);
   const clientContext=plan.client?{client:plan.client,mode:plan.listOnly?'catalog':'stock',...(plan.listOnly&&records.more?{next:records.offset+lookupLimit}:{})}:null;
   if(records && !records.rows.length) return json({kind:'note',message:plan.kind==='stock'?
     'В каталоге ничего не нашёл. Проверьте номер клиента, название или артикул.':
     'Не нашёл заявку с таким номером. Проверьте номер в разделе «Забор товара».',context:clientContext});
+  if(plan.kind==='stock' && plan.count) {
+    const rows=[...records.rows,...records.remaining];
+    const known=rows.filter(row=>row.stock!==null);
+    const missing=rows.length-known.length;
+    const total=known.reduce((sum,row)=>sum+BigInt(row.stock),0n);
+    const amount=known.length?' по указанным остаткам: '+total.toLocaleString('ru-RU')+' шт.':' остатки не указаны.';
+    const message='У клиента №'+plan.client+amount+' Позиций в каталоге: '+rows.length+'.'+
+      (missing&&known.length?' Без указанного остатка: '+missing+'.':'');
+    return json({kind:'stock',message,context:clientContext});
+  }
   const sources=plan.hits.map(({article,groups})=>({id:article.id,title:article.title,text:article.text,labels:groups}));
   const intent=plan.followup?
     {question:routerText(body.question),preferred:plan.hits[0]?.article.id}:safeIntent(body.question,plan);
