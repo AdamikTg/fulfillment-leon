@@ -5,6 +5,7 @@ import { createBot } from './bot.mjs';
 import { createPickupBot } from './pickup.mjs';
 import { createOperator } from './operator.mjs';
 import { createChatHistory } from './chat-history.mjs';
+import { createManagedGroupPilot,makePilotStore } from './group-pilot.mjs';
 import { pickupFileBytes } from './pickup-fields.mjs';
 
 const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_INTAKE_SECRET: secret, FULFILLMENT_URL, TELEGRAM_STATE_DIR } = process.env;
@@ -55,7 +56,7 @@ async function main() {
     }
   }
 
-  const { username, can_read_all_group_messages: readsAll } = await telegram('getMe');
+  const { username,id:botId, can_read_all_group_messages: readsAll } = await telegram('getMe');
   if (readsAll) throw new Error('Включите режим конфиденциальности в BotFather.');
   if ((await telegram('getWebhookInfo')).url) throw new Error('Для бота уже настроен вебхук. Требуется переключение на опрос.');
   async function download(fileId, limit=pickupFileBytes) {
@@ -80,10 +81,13 @@ async function main() {
   const pickup = createPickupBot({ telegram, site, username, download });
   const operator=createOperator({telegram,site,username});
   const history=createChatHistory({telegram,site,download});
-  const bot = createBot({ telegram, site, username, stats, pickup, operator, history });
+  // The backend switch and the owner's selected group gate all observation.
+  const pilot=createManagedGroupPilot({telegram,site,username,botId,store:makePilotStore(TELEGRAM_STATE_DIR)});
+  const bot = createBot({ telegram, site, username, stats, pickup, operator, history,pilot });
   console.log('Telegram-бот запущен.');
   let offset;
   for (;;) {
+    await pilot?.refresh().catch(()=>console.error('Не удалось обновить настройки ИИ-пилота.'));
     await pickup.notify().catch(() => console.error('Уведомление о заборе не подтверждено.'));
     try {
       const updates = await telegram('getUpdates', {
