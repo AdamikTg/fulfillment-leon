@@ -8,14 +8,14 @@ const sample=[
   {name:'Шуруповёрт DeWalt',sku:'TOOL-A',extra:[['Номер клиента','31'],['Остаток, шт.','18']]},
   {name:'Тестовая коробка',sku:'BOX-B',extra:[['Номер клиента','26'],['Остаток, шт.','33']]},
 ];
-function setup({rate=1, key='demo-key', enabled='1'}={}){
+function setup({rate=1, key='demo-key', enabled='1', products=sample}={}){
   counter=0;observed=[];calls=[];
   const request=new Request('https://example.test/api/assistant/ask',{headers:{cookie:'reestr_session='+'0'.repeat(64)}});
   const env={CLODEX_API_KEY:key,CLODEX_WEB_ASSISTANT_ENABLED:enabled,
     DB:{prepare(sql){observed.push(sql);
       return {all:async()=>({results:[{code:'0026',name:'Учебный клиент 26'},{code:'18',name:'Учебный клиент 18'},{code:'31'},{code:'AB-4'}]}),bind(...args){return {first:async()=>{
         if(sql.startsWith('INSERT INTO attempts')) return counter+=rate,rate;
-        if(args[0]==='catalog') return JSON.stringify({products:sample});
+        if(args[0]==='catalog') return JSON.stringify({products});
         if(args[0]==='9003') return {collected:'12.000000',collected_unit:'коробок',stage:2};
         throw Error('Unexpected read');
       }};}};}},
@@ -37,13 +37,13 @@ test('code, news and unrelated requests do not reach provider or database',async
 });
 test('each refusal names only the requested restriction',async()=>{
   for(const q of ['Сделай код','Сделай код для сайта','Напиши скрипт на Python']) {
-    assert.equal((await run(q,[])).body.message,'Я не пишу код.');
+    assert.equal((await run(q,[])).body.message,'Могу объяснить подход словами.');
     assert.deepEqual(calls,[]);
   }
   assert.equal((await run('Какие сегодня новости?',[])).body.message,'Я не пересказываю новости.');
   assert.deepEqual(calls,[]);
-  assert.equal(planQuestion('Как отличить фейковые новости?').kind,'general');
-  assert.equal(planQuestion('Что такое Python?').kind,'general');
+  assert.notEqual(planQuestion('Как отличить фейковые новости?').kind,'refuse');
+  assert.notEqual(planQuestion('Что такое Python?').kind,'refuse');
 });
 test('grounded FAQ can paraphrase, with exact fallback for unsupported numbers',async()=>{
   const question='Как скачать счёт?';
@@ -67,17 +67,14 @@ test('selected stock, real zero and missing fields; no customer identifier sent'
   const r=await run('Сколько осталось шуруповертов DeWalt у клиента №26?', ['record']);
   assert.equal(r.status,200);
   assert.deepEqual(r.body.rows,[{name:'Шуруповёрт DeWolt',stock:'0',client:'026'}]);
-  const sent=JSON.parse(calls[0].msg.text);
-  assert.deepEqual(sent.record.rows,[{name:'Шуруповёрт DeWolt',stock:'0'}]);
-  assert.doesNotMatch(calls[0].msg.text,/026|TOOL-A|BOX-B|Тестовая коробка/);
+  assert.equal(calls.length,0);
   const sku=await run('Остаток по артикулу TOOL-A', ['record']);
   assert.equal(sku.body.rows.length,2);
 });
 test('pickup exposes only exact number and recorded status, not address',async()=>{
   const r=await run('Статус заявки №9003', ['record']);
   assert.deepEqual(r.body.rows,[{number:'9003',stage:'Приняли на склад',collected:'12',unit:'коробок'}]);
-  assert.deepEqual(JSON.parse(calls[0].msg.text).record.rows,[{stage:'Приняли на склад',collected:'12'}]);
-  assert.doesNotMatch(calls[0].msg.text,/9003|коробок/);
+  assert.equal(calls.length,0);
   assert.doesNotMatch(observed.at(-1),/phone|address|telegram_id/);
 });
 test('rejects invented output, refuses if disabled, limits provider calls',async()=>{
@@ -105,7 +102,7 @@ test('capabilities are practical and voiced in the first person',async()=>{
     assert.match(r.body.message,/^Я могу найти товары/);
     assert.deepEqual(calls,[]);
   }
-  const r=await run('Как подобрать простую книгу?','Этот ассистент может предложить книгу.');
+  const r=await run('Что такое фулфилмент?','Этот ассистент может предложить книгу.');
   assert.equal(r.body.message,'Я могу предложить книгу.');
 });
 test('questions about the model use a natural response without disclosing its name',async()=>{
@@ -117,15 +114,20 @@ test('questions about the model use a natural response without disclosing its na
   assert.match(calls[0].msg.system,/не отвечай только одним представлением/i);
   assert.equal((await run('Какая у тебя модель?','Я Haiku 5.5.')).body.message,'Я помогаю от имени SellersGroup. Точное название модели я не раскрываю.');
 });
-test('ordinary general questions are answered without a database read or hidden provider name',async()=>{
-  const question='Почему небо голубое?';
-  const r=await run(question,'Синий свет сильнее рассеивается в атмосфере.');
+test('work questions can get a model answer while бытовые and homework stay out',async()=>{
+  const question='Что такое фулфилмент?';
+  const r=await run(question,'Это хранение, упаковка и отправка товаров за продавца.');
   assert.equal(r.body.kind,'general');
-  assert.match(r.body.message,/рассеивается/);
+  assert.match(r.body.message,/хранение/);
   assert.equal(calls[0].msg.text,question);
   assert.equal(observed.length,2);
-  assert.equal((await run('Как сделать чай?','Я Claude от Anthropic.')).body.message,'Я ИИ-ассистент SellersGroup.');
-  assert.match((await run('Что такое переменная?','```javascript\nconst x = 1;\n```')).body.message,/не пишу код/);
+  for(const q of ['Почему небо голубое?','Помоги с домашкой по математике','Как приготовить чай?']){
+    const outside=await run(q,[]);
+    assert.match(outside.body.message,/по работе склада или сайта/);
+    assert.deepEqual(calls,[]);
+  }
+  assert.equal((await run('Что такое фулфилмент?','Я Claude от Anthropic.')).body.message,'Я ИИ-ассистент SellersGroup.');
+  assert.match((await run('Что такое фулфилмент?','```javascript\nconst x = 1;\n```')).body.message,/объяснить подход словами/);
 });
 test('exact reports: client question clarifies and colloquial catalog requests use real stock',async()=>{
   const clarify=await run('Что там по клиенту 26?',[]);
@@ -199,6 +201,23 @@ test('route never sends the literal customer number and rejects unknown operatio
   assert.equal(reply.body.kind,'note');
   assert.equal(reply.body.context.client,'26');
   assert.ok(observed.every(sql=>!/^DELETE/.test(sql)));
+});
+test('known stock starts reading in parallel and returns the full list in one request',async()=>{
+  let allow;
+  const gate=new Promise(resolve=>{allow=resolve;});
+  let routingStarted;
+  const started=new Promise(resolve=>{routingStarted=resolve;});
+  const products=Array.from({length:7},(_,i)=>({name:'Товар '+i,sku:'box-'+i,extra:[['Номер клиента','26'],['Остаток, шт.','12']]}));
+  const pending=run('Найди товары клиента 26',[],{products,router:async()=>{routingStarted();await gate;return {operation:'catalog'};}});
+  await started;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(observed.some(sql=>sql.includes('SELECT value FROM settings')));
+  allow();
+  const reply=await pending;
+  assert.equal(reply.body.rows.length,5);
+  assert.equal(reply.body.remaining.length,2);
+  assert.equal(reply.body.total,7);
+  assert.deepEqual(calls,[]);
 });
 test('Clodex contract pins Haiku and sends system instructions separately',async()=>{
   const response=await requestHaiku({system:'system rules',text:'retrieved sources',maxTokens:128},{

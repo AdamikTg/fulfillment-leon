@@ -12,7 +12,7 @@ export const assistantLauncher=()=>'<button class="btn assistant-launch" id="ass
 export const assistantPanel=()=>'<dialog id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title"><div class="assistant-shell">'+
   '<header class="assistant-head">'+aiIcon+'<div><h2 id="assistant-title">ИИ-ассистент</h2><p class="muted">SellersGroup</p></div>'+
   '<button class="btn flat assistant-close" type="button" aria-label="Закрыть ассистента" autofocus>'+closeIcon+'</button></header>'+
-  '<div class="assistant-body"><p>Спросите про документы, остатки, заборы или просто задайте обычный вопрос.</p>'+
+  '<div class="assistant-body"><p>Спросите про товары, клиентов, остатки, заборы или документы.</p>'+
   '<div class="assistant-options"><button class="btn assistant-option" type="button" data-assistant-find>'+searchIcon+'Найти остаток товара'+arrow+'</button>'+
   '<a class="btn assistant-option" href="#pickup">Открыть заборы'+arrow+'</a><a class="btn assistant-option" href="#history">Открыть историю документов'+arrow+'</a></div>'+
   '<div class="assistant-conversation" role="log" aria-label="Ответы ассистента"></div>'+
@@ -93,7 +93,7 @@ export function bindAssistant(root,api,escape) {
     const visual=appendText(p,'span','');visual.setAttribute('aria-hidden','true');
     host.append(p);
     const glyphs=Array.from(text);
-    const duration=Math.min(1250,Math.max(240,glyphs.length*13));
+    const duration=Math.min(600,Math.max(160,glyphs.length*7));
     const start=performance.now();
     function frame(now) {
       if(!visual.isConnected) return;
@@ -150,7 +150,7 @@ export function bindAssistant(root,api,escape) {
           for(const number of result.numbers) appendText(list,'li',number);
           response.append(list);
         }
-        for(const row of result.rows??[]) {
+        const addFact=(host,row)=>{
           const card=document.createElement('div');card.className='assistant-fact';
           if(result.kind==='stock') {
             appendText(card,'strong',row.name);
@@ -159,10 +159,27 @@ export function bindAssistant(root,api,escape) {
             appendText(card,'strong','Заявка №'+row.number+': '+row.stage);
             if(row.collected!==null) appendText(card,'p','Количество при заборе: '+row.collected+(row.unit?' '+row.unit:''));
           }
-          response.append(card);
+          host.append(card);
+        };
+        for(const row of result.rows??[]) addFact(response,row);
+        if(result.remaining?.length){
+          const details=document.createElement('details');
+          details.className='assistant-full-list';
+          const count=(result.rows?.length??0)+result.remaining.length;
+          const trigger=appendText(details,'summary','Открыть полный список ('+count+')');
+          const overflow=document.createElement('div');
+          overflow.className='assistant-full-rows';
+          details.append(overflow);
+          function syncList(){
+            if(details.open&&!overflow.hasChildNodes()) for(const row of result.remaining) addFact(overflow,row);
+            trigger.textContent=details.open?'Свернуть список':'Открыть полный список ('+count+')';
+            turn.fullListOpen=details.open;
+          }
+          if(turn.fullListOpen){details.open=true;syncList();}
+          details.addEventListener('toggle',syncList);
+          response.append(details);
         }
-        if(result.more && !result.hasNext) appendText(response,'p','Показаны первые 5. Уточните товар или артикул.');
-        const choices=result.hasNext?['Показать ещё']:(result.choices??[]);
+        const choices=result.choices??[];
         if(turn===turns.at(-1)&&choices.length){
           const actions=document.createElement('div');actions.className='assistant-replies';
           for(const label of choices){
