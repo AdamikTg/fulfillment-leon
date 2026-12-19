@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
+import { activeStaff } from './telegram-staff.js';
 import { operatorRouter } from './operator.js';
 import { historyRouter } from './chat-history.js';
 import { pickupBotRouter } from './pickup.js';
@@ -253,7 +254,7 @@ export function mountTelegram(app, getDatabase) {
 
   router.post('/requests', async (req, res) => {
     const { chatId, senderId, messageId: id, order, original } = req.body ?? {};
-    if (senderId !== OWNER && senderId !== STAFF) return res.sendStatus(403);
+    if (senderId !== OWNER && senderId !== STAFF && !await activeStaff(await getDatabase(),senderId)) return res.sendStatus(403);
     if (!groupId(chatId) || !messageId(id) || typeof original !== 'string' || original.length > MAX_COMMAND) return res.sendStatus(400);
     const addressing = /^\/schet@([A-Za-z0-9_]+)/i.exec(original);
     const command = parseCommand(original, addressing?.[1]);
