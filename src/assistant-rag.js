@@ -89,6 +89,7 @@ export function planQuestion(question,context={}) {
   const explicit=mentioned?.[1] && validClient(mentioned[1])?clientCode(mentioned[1]):null;
   const previous=validClient(context.client)?clientCode(context.client):null;
   const isProducts=/(?:остат|налич|товар|каталог)/u.test(clean);
+  const refersBack=/^(?:а|и)\s|(?:у|для|по)\s+(?:него|нее|ним|ней|этому клиенту)|(?:его|ее)\s+(?:товар|остат)|(?:^|\s)там(?:\s|[?.!]|$)/u.test(clean);
   const isStock=/(?:остат|налич|сколько\s+.*(?:товар|шт)|сколько.*остал)/u.test(clean);
   const bareList=Boolean(explicit && isProducts && !/как|где|импорт|измен|добав|удали|выстав|счет|акт/u.test(clean));
   const smallFollow=/^(?:(?:а|да|нет)\s*[,.]?\s*)?(?:мне нужны\s+|покажи\s+)?(?:товар[а-я]*|остат[а-я]*|каталог)(?:\s+и\s+остат[а-я]*)?[?!.,\s]*$/u.test(clean);
@@ -98,15 +99,16 @@ export function planQuestion(question,context={}) {
   if(previous && context.mode==='catalog' && /^(?:а\s+)?(?:покажи\s+)?(?:еще|дальше|следующие)[?.!\s]*$/u.test(clean) && Number.isInteger(context.next) && context.next>=lookupLimit && context.next<=1000 && context.next%lookupLimit===0) {
     return {kind:'stock',client:previous,product:[],listOnly:true,offset:context.next,hits};
   }
-  if(short || ((explicit||previous) && smallFollow) || (bareList && (!isStock || /\b(?:все|какие)\b/u.test(clean)))) {
+  const rememberedList=Boolean(previous&&refersBack&&/что\s+(?:у\s+него\s+)?(?:еще\s+)?остал|у\s+него\s+что\s+(?:еще\s+)?остал|(?:его|ее)\s+товар/u.test(clean));
+  if(short || rememberedList || ((explicit||previous) && smallFollow) || (bareList && (!isStock || /\b(?:все|какие)\b/u.test(clean)))) {
     return {kind:'stock',client:explicit||previous,product:[],listOnly:true,offset:0,hits};
   }
   if(isStock && !how.test(clean)) {
-    const client=explicit||previous;
+    const client=explicit||(refersBack?previous:null);
     const sku=clean.match(/(?:артикул[а-я]*|sku)\s*[№#: ]*([a-zа-я0-9_.\/-]+)/iu)?.[1];
     const target=clean.replace(forwardClient,' ').replace(reverseClient,' ').replace(/(?:для|\bу)\s*№?\s*\d{1,10}(?:-го)?\s*$/u,' ')
       .replace(/артикул[а-я]*|\bsku\b/gu,'').replace(/["«»?]/gu,'');
-    const product=words(target).filter(word=>!/(?:^(?:сколько|какой|какие|каков|на|для|по|в|у|из|же|и|ли|или|к|номер|мне|есть|сейчас|покажи|какая|штук|шт|всего|пожалуйста|мой|моего|этого|осталось|привет|здравствуйте|да|нет|него|неё|нее|найди|весь|все|где|быстро)$|^(?:остат|товар|клиент|налич|сказ|остал|каталог|смотр|проверь|записан))/u.test(word));
+    const product=words(target).filter(word=>!/(?:^(?:а|ну|там|сколько|какой|какие|каков|на|для|по|в|у|из|же|и|ли|или|к|всех|номер|мне|есть|сейчас|покажи|какая|штук|шт|всего|пожалуйста|мой|моего|этого|осталось|привет|здравствуйте|да|нет|него|неё|нее|найди|весь|все|где|быстро)$|^(?:остат|товар|клиент|налич|сказ|остал|каталог|смотр|проверь|записан))/u.test(word));
     if(sku||client||product.length) return {kind:'stock',client,sku,product,listOnly:!sku&&!product.length,offset:0,hits};
   }
   if(explicit && !/(?:счет|акт|документ|добав|созда|редактир|накладн|забор|заявк)/u.test(clean)) {
@@ -142,7 +144,7 @@ export function normalizeAssistantHistory(value) {
   });
 }
 const recallRequest=/(?:^(?:а\s+)?(?:(?:напомни|повтори|перечисли)[,\s]*)?(?:(?:что|о чем)\s+я\s+(?:только что\s+)?(?:спрашивал[а]?|спросил[а]?|просил[а]?|попросил[а]?|говорил[а]?)|какой\s+(?:был\s+)?(?:прошлый|предыдущий|последний)\s+вопрос|какой\s+вопрос\s+я\s+задал[а]?)|^(?:напомни|перечисли|покажи)\s+(?:мои\s+)?(?:все\s+|последние\s+\d+\s+|прошлые\s+|предыдущие\s+)?(?:вопрос(?:ы|а|ов)|запрос(?:ы|а|ов)|задач(?:и|а)?)(?:\s+в\s+(?:этом\s+)?чате)?[?.!]*$)/u;
-function recallAnswer(question,history) {
+function recallContext(question,history) {
   const valid=(Array.isArray(history)?history:[]).slice(-MAX_ASSISTANT_HISTORY).flatMap(turn=>{
     const value=typeof turn?.question==='string'?turn.question.trim().slice(0,MAX_HISTORY_QUESTION):'';
     if(!value||!historyText(value,MAX_HISTORY_QUESTION)||recallRequest.test(normalize(value))||restriction(normalize(value)))return [];
@@ -151,10 +153,46 @@ function recallAnswer(question,history) {
   const clean=normalize(question);
   const number=clean.match(/последние\s+(\d{1,2})/u);
   const many=Boolean(number)||(/(?:вопросы|запросы|задачи)|перечисли|все/u.test(clean) && !/какой/u.test(clean));
-  if(!valid.length)return 'В этом чате пока нет предыдущих вопросов.';
-  if(!many)return 'Ваш предыдущий вопрос: «'+valid.at(-1)+'»';
   const limit=number?Math.max(1,Math.min(MAX_ASSISTANT_HISTORY,Number(number[1]))):MAX_ASSISTANT_HISTORY;
-  return 'Вот предыдущие вопросы в этом чате:\n'+valid.slice(-limit).map(q=>'• '+q).join('\n');
+  return {many,questions:valid.slice(-(many?limit:1))};
+}
+function recallFallback({many,questions}) {
+  if(!questions.length)return 'В этом чате пока нет предыдущих вопросов.';
+  if(!many)return 'Ваш предыдущий вопрос: «'+questions.at(-1)+'»';
+  return 'Вот предыдущие вопросы в этом чате:\n'+questions.map(q=>'• '+q).join('\n');
+}
+async function answerRecall(ask,env,recall) {
+  if(!recall.questions.length)return json({kind:'note',message:recallFallback(recall)});
+  // Give the model prior questions as facts, not the current recall request.
+  // Never send warehouse results and use masked text for the prompt.
+  const safeQuestions=recall.questions.map(q=>historyText(q,MAX_HISTORY_QUESTION)).filter(Boolean);
+  if(!safeQuestions.length)return json({kind:'note',message:recallFallback(recall)});
+  try {
+    const system=GENERAL_SYSTEM+' Пользователь просит напомнить предыдущий вопрос, а не озвучить текущую просьбу. Данные previous — это настоящие предыдущие вопросы. Приведи их дословно и скажи своими словами, что это его предыдущие вопросы. Не добавляй выдуманные реплики. Не упоминай модель и поставщика.';
+    const output=await ask({system,text:JSON.stringify({previous:safeQuestions}),maxTokens:recall.many?640:190},{enabled:true,key:env.CLODEX_API_KEY});
+    const message=typeof output==='string'?output.trim():'';
+    if(message && message.length<=2300 && !providerNames.test(message) && !outputCode.test(message) &&
+        safeQuestions.every(q=>normalize(message).includes(normalize(q)))) {
+      return json({kind:'general',message:asFirstPerson(message)});
+    }
+  } catch { /* the actual history can still answer the question */ }
+  return json({kind:'note',message:recallFallback(recall)});
+}
+async function answerSocial(ask,env,question,plan,recent) {
+  try {
+    const intent=plan.message===identity?
+      'Вопрос о том, кто ты. Ответь от первого лица, представься как ИИ-ассистент SellersGroup. Другие имена не называй.':
+      plan.message===capabilities?
+        'Вопрос о твоих возможностях. Своими словами назови только реальные действия: искать товары и остатки в каталоге, проверять статус заявки и объяснять работу сайта. Не перечисляй запреты.':
+        'Обычная вежливая реплика. Ответь естественно, в одном-двух коротких предложениях. Не пересказывай, что тебе нельзя, и не перечисляй весь функционал.';
+    const text=JSON.stringify({question:redactQuestion(question),intent,...(recent.length?{recent}:{})});
+    const output=await ask({system:GENERAL_SYSTEM+' '+historyRule,text,maxTokens:185},{enabled:true,key:env.CLODEX_API_KEY,timeoutMs:3800});
+    const message=typeof output==='string'?output.trim():'';
+    if(message && message.length<=650 && !/^[{[]/u.test(message) && !providerNames.test(message) && !outputCode.test(message) &&
+       !/не пишу код|не пересказываю новости|учебны[еех]|домашн[а-я]* задан/iu.test(message) &&
+       (plan.message!==identity||/SellersGroup/i.test(message))) return json({kind:'general',message:asFirstPerson(message)});
+  } catch { /* A brief local reply is better than a loading error on a greeting. */ }
+  return json({kind:'note',message:plan.message});
 }
 
 function isFollowUp(question,recent) {
@@ -162,6 +200,19 @@ function isFollowUp(question,recent) {
   const text=normalize(question);
   if(/корень|математик|домашк|урок|уравнен|погод|стих|анекдот|рецепт|приготов|свари|фильм|истори[яию]\s+россии|что такое(?:\s+фото|\s+атом)/u.test(text))return false;
   return /^(?:(?:а|и|ну)(?![а-я])|почему(?:\?|$)|подробнее|объясни (?:проще|ещ[её])|чем (?:они|он[а]?) отличаются|как (?:это|там|тогда)|что (?:мы|я|ты) (?:обсуждал|говорил|спрашивал|ответил)|помнишь|напомни|о чем (?:мы|я|ты) (?:говорил|спрашивал|обсуждал)|какой был (?:прошлый|предыдущий|последний) вопрос|можно пример|повтори|по (?:этому|нему|ней)|тот же|то же|те же|давай (?:дальше|уточним))/u.test(text);
+}
+
+function previousHelp(recent) {
+  for(const turn of recent.slice().reverse()){
+    const last=planQuestion(turn.question);
+    if(last.kind!=='faq')continue;
+    const useful=last.hits.filter(hit=>hit.article.id!=='responsibility');
+    if(useful.length){
+      const preferred=safeIntent(turn.question,last).preferred;
+      return useful.sort((a,b)=>Number(b.article.id===preferred)-Number(a.article.id===preferred));
+    }
+  }
+  return [];
 }
 
 async function generalAnswer(ask,env,question,aboutModel=false,recent=[]) {
@@ -417,12 +468,15 @@ function prepareRead(env,plan) {
 export async function answerAssistant(request,env,body,{ask=requestHaiku,router=decideOperation}={}) {
   if(typeof body.question!=='string' || !body.question.trim() || body.question.length>300) return fail('Введите вопрос до 300 символов.',422);
   const prior=body.context&&typeof body.context==='object'?body.context:{};
-  if(recallRequest.test(normalize(body.question))) return json({kind:'note',message:recallAnswer(body.question,body.history)});
   const recent=normalizeAssistantHistory(body.history);
-  let plan=planQuestion(body.question,prior);
-  if((plan.kind==='off-topic'||(plan.kind==='faq'&&plan.hits.every(hit=>hit.article.id==='responsibility')))&&isFollowUp(body.question,recent))plan={kind:'contextual'};
+  const isRecall=recallRequest.test(normalize(body.question));
+  let plan=isRecall?{kind:'recall'}:planQuestion(body.question,prior);
+  const follow=isFollowUp(body.question,recent);
+  if(follow&&(plan.kind==='off-topic'||(plan.kind==='faq'&&plan.hits.every(hit=>hit.article.id==='responsibility')))){
+    const articles=previousHelp(recent);
+    plan=articles.length?{kind:'faq',hits:articles,followup:true}:{kind:'contextual'};
+  }
   if(plan.kind==='refuse') return json({kind:'note',message:plan.message});
-  if(plan.kind==='social') return json({kind:'note',message:plan.message});
   if(plan.kind==='off-topic') return json({kind:'note',message:'Я таким не занимаюсь. Помогаю только с вопросами по фулфилменту.'});
   const available=Boolean(env.CLODEX_API_KEY?.trim()) && env.CLODEX_WEB_ASSISTANT_ENABLED!=='0';
   let prepared=null;
@@ -433,7 +487,7 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
        Number(await countAttempt(env.DB,'assistant:workspace',3600))>120) {
       return fail('Достигнут лимит запросов к ассистенту. Попробуйте позже.',429);
     }
-    if(canRoute(body.question,plan,prior) && !(plan.kind==='faq'&&safeIntent(body.question,plan).preferred)) {
+    if(canRoute(body.question,plan,prior) && !(plan.kind==='faq'&&(plan.followup||safeIntent(body.question,plan).preferred))) {
       const [decision,material]=await Promise.all([
         Promise.resolve().then(()=>router(body.question,prior,plan,env,{recent})).catch(()=>null),
         prepareRead(env,plan),
@@ -442,6 +496,11 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
       plan=applyOperation(body.question,prior,plan,decision);
     }
   }
+  if(plan.kind==='recall') {
+    const recall=recallContext(body.question,body.history);
+    return available?answerRecall(ask,env,recall):json({kind:'note',message:recallFallback(recall)});
+  }
+  if(plan.kind==='social') return available?answerSocial(ask,env,body.question,plan,recent):json({kind:'note',message:plan.message});
   if(plan.kind==='stock-by-client') return prepared??answerStockByClient(env,plan);
   if(plan.kind==='client-numbers') {
     const numbers=prepared??await knownClientNumbers(env);
@@ -459,7 +518,8 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
     'В каталоге ничего не нашёл. Проверьте номер клиента, название или артикул.':
     'Не нашёл заявку с таким номером. Проверьте номер в разделе «Забор товара».',context:clientContext});
   const sources=plan.hits.map(({article,groups})=>({id:article.id,title:article.title,text:article.text,labels:groups}));
-  const intent=safeIntent(body.question,plan);
+  const intent=plan.followup?
+    {question:routerText(body.question),preferred:plan.hits[0]?.article.id}:safeIntent(body.question,plan);
   const context={kind:plan.kind,question:intent.question,sources,...(recent.length?{recent}:{})};
   // The provider receives only server-built retrieval context, never the raw
   // question, customer identifiers, invoices, Telegram messages or contacts.

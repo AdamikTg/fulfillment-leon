@@ -86,20 +86,20 @@ test('rejects invented output, refuses if disabled, limits provider calls',async
   assert.equal((await run('Как скачать счёт?',['history'],{rate:11})).status,429);
   assert.equal(calls.length,0);
 });
-test('natural greetings and brand do not need a model request',async()=>{
+test('greeting and brand have a safe fallback when the model is unavailable',async()=>{
   for(const [question,message] of [
     ['Привет!','Привет! Чем помочь?'],
     ['Что за он агент?','Я ИИ-ассистент SellersGroup.'],
     ['Ты кто?','Я ИИ-ассистент SellersGroup.'],
     ['Спасибо','Пожалуйста! Если что, спрашивайте.'],
   ]) {
-    assert.equal((await run(question,[])).body.message,message);
+    assert.equal((await run(question,[],{key:''})).body.message,message);
     assert.deepEqual(calls,[]);
   }
 });
 test('capabilities are practical and voiced in the first person',async()=>{
   for(const q of ['Что ты умеешь?', 'Что умеет ассистент?', 'Чем можешь помочь?']) {
-    const r=await run(q,[]);
+    const r=await run(q,[],{key:''});
     assert.match(r.body.message,/^Я могу найти товары/);
     assert.deepEqual(calls,[]);
   }
@@ -246,14 +246,37 @@ test('a short follow-up uses the work discussion, but not a fresh page or an unr
   assert.equal((await run('А корень из 49?',[],{history:recent})).body.kind,'note');
   assert.equal(calls.length,0);
 });
-test('an explicit reminder quotes a real past question instead of asking the model',async()=>{
+test('the agent phrases a reminder and falls back to actual history rather than echoing the request',async()=>{
   const question='Где скачать выпущенный счёт?';
   const history=[{question,answer:'В истории.'},{question:'Напомни, что я спросил?',answer:'Первый вопрос.'}];
-  const recall=await run('Напомни, что я спросил?',[],{history});
-  assert.equal(recall.body.message,'Ваш предыдущий вопрос: «'+question+'»');
-  assert.equal(calls.length,0);
+  const reply='До этого вы спросили: «'+question+'»';
+  const recall=await run('Напомни, что я спросил?',reply,{history});
+  assert.equal(recall.body.message,reply);
+  assert.equal(calls.length,1);
+  assert.deepEqual(JSON.parse(calls[0].msg.text).previous,[question]);
+  const echo=await run('Напомни, что я спросил?','Вы спрашивали: «Напомни, что я спросил?»',{history});
+  assert.equal(echo.body.message,'Ваш предыдущий вопрос: «'+question+'»');
   assert.match((await run('Напомни последние 2 вопроса',[],{history})).body.message,/Где скачать/);
   assert.equal((await run('Напомни, что я спросил?',[],{history:[]})).body.message,'В этом чате пока нет предыдущих вопросов.');
+});
+test('ordinary replies are written by the model rather than fixed text',async()=>{
+  const text='Привет! Что посмотрим сегодня?';
+  const reply=await run('Привет',text);
+  assert.equal(reply.body.message,text);
+  assert.equal(calls.length,1);
+  assert.match(JSON.parse(calls[0].msg.text).intent,/естественно/);
+});
+test('a follow-up inherits relevant handbook sources instead of restarting the conversation',async()=>{
+  const history=[{question:'Как добавить позиции в счёт из каталога?',answer:'Выберите товары в каталоге и добавьте их в новый счёт.'}];
+  const text='Нет, количество для счёта надо проверить отдельно: складской остаток в него не подставляется.';
+  const reply=await run('А количество оттуда подставится само?',JSON.stringify({sources:['product-lines'],answer:text}),{history});
+  assert.equal(reply.body.message,text);
+  assert.match(JSON.parse(calls[0].msg.text).question,/количество оттуда/);
+  assert.equal(calls.length,1);
+  const plan=planQuestion('А у него что осталось?',{client:'26',mode:'catalog'});
+  assert.equal(plan.kind,'stock');
+  assert.equal(plan.client,'26');
+  assert.deepEqual(plan.product,[]);
 });
 test('Clodex contract pins Haiku and sends system instructions separately',async()=>{
   const response=await requestHaiku({system:'system rules',text:'retrieved sources',maxTokens:128},{
