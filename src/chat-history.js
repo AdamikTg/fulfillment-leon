@@ -73,6 +73,16 @@ export function historyRouter(getDatabase) {
       "SELECT label,display_name FROM pickup_history_chats WHERE chat_id=$1 AND consent='select'",[chat]);
     if (!record) return gone(res);
     const search=plain(query,150);
+    // Client numbers are a separate field from INN and must match exactly.
+    // Use this only for an explicitly typed group query, not for untrusted group labels.
+    const number=chat.startsWith('-')&&search?.match(/^(?:(?:№|#|номер\s+)\s*)?(\d{1,10})$/iu)?.[1];
+    if(number&&/[1-9]/.test(number)){
+      const {rows}=await req.db.query(candidateSelect+
+        " WHERE regexp_replace(trim(c.data::jsonb->>'code'), '^0+', '')=$1 ORDER BY c.name,c.id LIMIT 9",
+      [number.replace(/^0+/,'')]);
+      if(rows.length || number.length<10 || search!==number)
+        return res.json({clients:rows.slice(0,8),more:rows.length>8});
+    }
     const {rows}=await req.db.query(candidateSelect+(
       search ? ' WHERE ($1::bigint < 0 OR p.telegram_id IS NULL OR p.telegram_id=$1) AND (position(lower($2) in lower(c.name))>0 OR c.inn=$2)' :
         ' WHERE p.telegram_id=$1 OR (($1::bigint < 0 OR p.telegram_id IS NULL) AND lower(c.name)=lower($2))'
