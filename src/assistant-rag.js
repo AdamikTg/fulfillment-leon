@@ -141,6 +141,22 @@ export function normalizeAssistantHistory(value) {
     return [{question,answer}];
   });
 }
+const recallRequest=/(?:^(?:а\s+)?(?:(?:напомни|повтори|перечисли)[,\s]*)?(?:(?:что|о чем)\s+я\s+(?:только что\s+)?(?:спрашивал[а]?|спросил[а]?|просил[а]?|попросил[а]?|говорил[а]?)|какой\s+(?:был\s+)?(?:прошлый|предыдущий|последний)\s+вопрос|какой\s+вопрос\s+я\s+задал[а]?)|^(?:напомни|перечисли|покажи)\s+(?:мои\s+)?(?:все\s+|последние\s+\d+\s+|прошлые\s+|предыдущие\s+)?(?:вопрос(?:ы|а|ов)|запрос(?:ы|а|ов)|задач(?:и|а)?)(?:\s+в\s+(?:этом\s+)?чате)?[?.!]*$)/u;
+function recallAnswer(question,history) {
+  const valid=(Array.isArray(history)?history:[]).slice(-MAX_ASSISTANT_HISTORY).flatMap(turn=>{
+    const value=typeof turn?.question==='string'?turn.question.trim().slice(0,MAX_HISTORY_QUESTION):'';
+    if(!value||!historyText(value,MAX_HISTORY_QUESTION)||recallRequest.test(normalize(value))||restriction(normalize(value)))return [];
+    return [redactQuestion(value)];
+  });
+  const clean=normalize(question);
+  const number=clean.match(/последние\s+(\d{1,2})/u);
+  const many=Boolean(number)||(/(?:вопросы|запросы|задачи)|перечисли|все/u.test(clean) && !/какой/u.test(clean));
+  if(!valid.length)return 'В этом чате пока нет предыдущих вопросов.';
+  if(!many)return 'Ваш предыдущий вопрос: «'+valid.at(-1)+'»';
+  const limit=number?Math.max(1,Math.min(MAX_ASSISTANT_HISTORY,Number(number[1]))):MAX_ASSISTANT_HISTORY;
+  return 'Вот предыдущие вопросы в этом чате:\n'+valid.slice(-limit).map(q=>'• '+q).join('\n');
+}
+
 function isFollowUp(question,recent) {
   if(!recent.some(turn=>warehouseTopic.test(normalize(turn.question))))return false;
   const text=normalize(question);
@@ -401,6 +417,7 @@ function prepareRead(env,plan) {
 export async function answerAssistant(request,env,body,{ask=requestHaiku,router=decideOperation}={}) {
   if(typeof body.question!=='string' || !body.question.trim() || body.question.length>300) return fail('Введите вопрос до 300 символов.',422);
   const prior=body.context&&typeof body.context==='object'?body.context:{};
+  if(recallRequest.test(normalize(body.question))) return json({kind:'note',message:recallAnswer(body.question,body.history)});
   const recent=normalizeAssistantHistory(body.history);
   let plan=planQuestion(body.question,prior);
   if((plan.kind==='off-topic'||(plan.kind==='faq'&&plan.hits.every(hit=>hit.article.id==='responsibility')))&&isFollowUp(body.question,recent))plan={kind:'contextual'};

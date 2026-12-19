@@ -246,6 +246,15 @@ test('a short follow-up uses the work discussion, but not a fresh page or an unr
   assert.equal((await run('А корень из 49?',[],{history:recent})).body.kind,'note');
   assert.equal(calls.length,0);
 });
+test('an explicit reminder quotes a real past question instead of asking the model',async()=>{
+  const question='Где скачать выпущенный счёт?';
+  const history=[{question,answer:'В истории.'},{question:'Напомни, что я спросил?',answer:'Первый вопрос.'}];
+  const recall=await run('Напомни, что я спросил?',[],{history});
+  assert.equal(recall.body.message,'Ваш предыдущий вопрос: «'+question+'»');
+  assert.equal(calls.length,0);
+  assert.match((await run('Напомни последние 2 вопроса',[],{history})).body.message,/Где скачать/);
+  assert.equal((await run('Напомни, что я спросил?',[],{history:[]})).body.message,'В этом чате пока нет предыдущих вопросов.');
+});
 test('Clodex contract pins Haiku and sends system instructions separately',async()=>{
   const response=await requestHaiku({system:'system rules',text:'retrieved sources',maxTokens:128},{
     enabled:true,key:'test-only',send:async(url,options)=>{
