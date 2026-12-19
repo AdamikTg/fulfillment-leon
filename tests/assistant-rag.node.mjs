@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {answerAssistant,planQuestion,parseSelection} from '../src/assistant-rag.js';
+import {answerAssistant,planQuestion,parseSelection,decideOperation} from '../src/assistant-rag.js';
 import {requestHaiku} from '../src/clodex-haiku.mjs';
 let counter, observed, calls;
 const sample=[
@@ -24,7 +24,7 @@ function setup({rate=1, key='demo-key', enabled='1'}={}){
 }
 async function run(q,selection,opts) {
   const {request,env}=setup(opts);
-  const response=await answerAssistant(request,env,{question:q,context:opts?.context},{ask:async(msg,config)=>{
+  const response=await answerAssistant(request,env,{question:q,context:opts?.context},{router:opts?.router??(async()=>null),ask:async(msg,config)=>{
     calls.push({msg,config});return typeof selection==='string'?selection:JSON.stringify({sources:selection});
   }});
   return {status:response.status,body:await response.json()};
@@ -172,6 +172,33 @@ test('clients with remaining products are computed from positive catalog balance
   assert.match(count.body.message,/: 2\./);
   assert.deepEqual(count.body.clients,[]);
   assert.equal(planQuestion('Как добавить клиента и товар?').kind,'faq');
+});
+test('agent chooses an allowlisted read tool for unfamiliar warehouse phrasing',async()=>{
+  const question='Кто из наших заказчиков ещё держит коробки на складе?';
+  assert.equal(planQuestion(question).kind,'faq');
+  let routed;
+  const route=async (...args)=>decideOperation(...args,{ask:async(msg,config)=>{
+    routed={msg,config};
+    return JSON.stringify({operation:'positive',product:'коробки'});
+  }});
+  const result=await run(question,[],{router:route});
+  assert.equal(result.body.kind,'stock-by-client');
+  assert.match(routed.msg.system,/ровно одну операцию/);
+  assert.equal(routed.config.timeoutMs,6500);
+  assert.deepEqual(result.body.clients,[{number:'26',name:'Учебный клиент 26',positions:1,quantity:33}]);
+  assert.equal(calls.length,0);
+});
+test('route never sends the literal customer number and rejects unknown operations',async()=>{
+  const q='Что там на складе по клиенту 26?';
+  const route=async (...args)=>decideOperation(...args,{ask:async(msg)=>{
+    assert.doesNotMatch(msg.text,/клиенту 26/);
+    assert.match(msg.text,/клиенту \[номер\]/);
+    return JSON.stringify({operation:'delete-customer'});
+  }});
+  const reply=await run(q,[],{router:route});
+  assert.equal(reply.body.kind,'note');
+  assert.equal(reply.body.context.client,'26');
+  assert.ok(observed.every(sql=>!/^DELETE/.test(sql)));
 });
 test('Clodex contract pins Haiku and sends system instructions separately',async()=>{
   const response=await requestHaiku({system:'system rules',text:'retrieved sources',maxTokens:128},{

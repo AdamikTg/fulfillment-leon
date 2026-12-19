@@ -8,6 +8,7 @@ export async function requestHaiku({ text, image, system, maxTokens = 512 } = {}
   enabled = process.env.CLODEX_ENABLED === '1',
   key = process.env.CLODEX_API_KEY,
   send = fetch,
+  timeoutMs = 20000,
 } = {}) {
   if (!enabled) throw new Error('Clodex is disabled.');
   if (!key?.trim()) throw new Error('Clodex server key is missing.');
@@ -25,7 +26,7 @@ export async function requestHaiku({ text, image, system, maxTokens = 512 } = {}
   }
   content.push({ type: 'text', text });
   const result = await send(URL, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     headers: {
       authorization: 'Bearer ' + key,
       'anthropic-version': '2023-06-01',
