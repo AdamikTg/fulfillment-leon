@@ -97,15 +97,15 @@ export function mountTelegram(app, getDatabase) {
     res.json(out);
   });
   router.post('/ai/pilot',async(req,res)=>{
-    const {chatId,mode,scope,number=null}=req.body??{};
+    const {chatId,mode,scope,number=null,onDemand=false}=req.body??{};
     if(!pilotKeyEnabled())return res.json({active:false});
-    if(!groupId(chatId)||!['state','stock','route','pickups'].includes(mode))return res.sendStatus(400);
+    if(typeof onDemand!=='boolean'||!groupId(chatId)||!['state','stock','route','pickups'].includes(mode))return res.sendStatus(400);
     const db=await getDatabase();
-    const selected=await pilotSetting(db);
-    if(selected?.chatId!==chatId)return res.json({active:false});
+    const selected=onDemand?null:await pilotSetting(db);
+    if(!onDemand&&selected?.chatId!==chatId)return res.json({active:false});
     const binding=await pilotBinding(db,chatId);
-    if(!binding||binding.scope!==selected.scope)return res.json({active:false});
-    if(mode==='state')return res.json({active:true,scope:binding.scope,code:clientKey(binding.code),since:selected.since});
+    if(!binding||(!onDemand&&binding.scope!==selected.scope))return res.json({active:false});
+    if(mode==='state')return res.json({active:true,scope:binding.scope,code:clientKey(binding.code),since:onDemand?0:selected.since});
     if(mode==='route'){
       const tokens=pilotIntentTokens(req.body?.tokens);
       if(!tokens.length||!process.env.CLODEX_API_KEY?.trim())return res.json({intent:null});
@@ -144,7 +144,7 @@ export function mountTelegram(app, getDatabase) {
       baseline.push({name:safeGroupProduct(product.name),key:product.name,sku:product.sku,
         quantity:field('Остаток, шт.'),updatedAt:field('Дата обновления остатка')});
     }
-    const result=reconcileGroupStock(baseline,req.body?.observations,{source:'catalog'});
+    const result=reconcileGroupStock(baseline,onDemand?[]:req.body?.observations,{source:'catalog'});
     return res.json({active:true,total:result.positive,...result});
   });
 
