@@ -4,6 +4,9 @@ import { readCatalog } from './catalog-import.js';
 import { mergeStock, stockFields, stockIssues, withStock } from './catalog-stock.js';
 
 const importLabel='Загрузить Excel / Google Таблицы';
+const rowIcon=path=>'<svg aria-hidden="true" focusable="false" width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+const editIcon=rowIcon('m3 13 3.2-.7L13 5.5a1.5 1.5 0 0 0-2.1-2.1L4 10.3 3 13Zm6.8-8.2 2.1 2.1');
+const deleteIcon=rowIcon('m4 4 8 8m0-8-8 8');
 const matches=(item,query)=>normalizeProductName(item.name).toLocaleLowerCase('ru').includes(normalizeProductName(query).toLocaleLowerCase('ru')) ||
   item.sku.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')) ||
   (/^#?[0-9]+$/.test(query.trim()) && stockFields(item).client.replace(/^0+/,'')===query.trim().replace(/^#?0*/,''));
@@ -28,9 +31,9 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
         const products=current.products.map((item,index)=>({item,index})).filter(({item})=>matches(item,search.value));
         listing.innerHTML=products.length ? products.map(({item,index})=>'<tr><td>'+escape(item.name)+'</td><td>'+escape(item.sku || '—')+
           '</td><td>'+escape(stockFields(item).client||'—')+'</td><td>'+escape(stockFields(item).stock||'—')+
-          '</td><td><div class="catalog-row-actions"><button type="button" class="btn flat" data-edit="'+index+
-          '" aria-label="Изменить '+escape(item.name)+'">Изменить</button><button type="button" class="btn flat" data-delete="'+index+
-          '" aria-label="Удалить '+escape(item.name)+'">Удалить</button></div></td></tr>').join('') :
+          '</td><td><div class="catalog-row-actions"><button type="button" class="btn flat" title="Изменить" data-edit="'+index+
+          '" aria-label="Изменить '+escape(item.name)+'">'+editIcon+'</button><button type="button" class="btn flat" title="Удалить" data-delete="'+index+
+          '" aria-label="Удалить '+escape(item.name)+'">'+deleteIcon+'</button></div></td></tr>').join('') :
           '<tr><td class="empty" colspan="5">'+(current.products.length?'Товары не найдены.':'Каталог пуст. Добавьте товар или загрузите Excel.')+'</td></tr>';
       }
       search.oninput=update;

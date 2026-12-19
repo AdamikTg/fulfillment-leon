@@ -291,10 +291,13 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 .catalog-preview-table td,.catalog-preview-table th {padding:7px}
 .catalog-table {min-width:0;table-layout:fixed}
 .catalog-table th:nth-child(2) {width:24%}
-.catalog-table th:last-child {width:min(190px,32%)}
-.catalog-row-actions {display:flex;gap:2px;flex-wrap:wrap}
-.catalog-row-actions .btn {min-height:36px;padding:4px 6px}
+.catalog-table th:last-child {width:106px;text-align:right}
+.catalog-row-actions {display:flex;justify-content:flex-end;gap:2px}
+.catalog-row-actions .btn {display:inline-grid;place-items:center;flex:none;width:40px;height:40px;min-height:40px;padding:0}
 .catalog-row-actions .btn[data-delete] {color:var(--error)}
+@media (pointer:coarse) {
+  .catalog-row-actions .btn {width:44px;height:44px;min-height:44px}
+}
 .client-picker-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
 .clients-list th:last-child {width:1%;text-align:right}
 .clients-list th:last-child,.clients-list td:last-child:not([colspan]) {padding-inline-end:6px}
