@@ -1,3 +1,4 @@
+import { recentAssistantTurns } from '../src/assistant-history.js';
 import { stockFields } from './catalog-stock.js';
 import { normalizeProductName } from '../src/catalog.js';
 
@@ -20,7 +21,7 @@ export const assistantPanel=()=>'<dialog id="assistant-panel" class="assistant-p
   '<form id="assistant-chat" class="assistant-form"><label for="assistant-question">Ваш вопрос</label><div class="assistant-input-row">'+
   '<input id="assistant-question" class="input" placeholder="Например: как скачать счёт?" maxlength="300" autocomplete="off" required>'+
   '<button class="btn primary" type="submit" aria-label="Отправить вопрос">'+sendIcon+'</button></div>'+
-  '<p class="muted">Ответы формирует ИИ-сервис. Не указывайте пароли и личные данные. Записи на сайте не меняются.</p></form>'+
+  '<p class="muted">Я учитываю до 20 последних вопросов с ответами. Не указывайте пароли и личные данные.</p></form>'+
   '<form id="assistant-catalog" class="assistant-form" role="search" hidden><label for="assistant-query">Поиск по каталогу</label><div class="assistant-input-row">'+
   '<input id="assistant-query" class="input" placeholder="Название, артикул или № клиента" maxlength="160" autocomplete="off" required>'+
   '<button class="btn primary" type="submit" aria-label="Искать">'+searchIcon+'</button></div>'+
@@ -209,17 +210,18 @@ export function bindAssistant(root,api,escape) {
     if(pendingTurn) return;
     const text=question.value.trim();
     if(!text) {question.focus();return;}
+    const history=recentAssistantTurns(turns);
     const turn={question:text};
     pendingTurn=turn;
     turns.push(turn);
     question.value='';
     renderCurrent?.(true);
     try {
-      const result=await api('/api/assistant/ask','POST',{question:text,context:chatContext});
+      const result=await api('/api/assistant/ask','POST',{question:text,context:chatContext,history});
       if(pendingTurn!==turn) return;
       turn.result=result;
       turn.reveal=true;
-      if(Object.hasOwn(result,'context')) chatContext=result.context??{};
+      if(result.context) chatContext=result.context;
     } catch (problem) {
       if(pendingTurn===turn){
         turn.error=problem?.error||'Не удалось получить ответ. Попробуйте ещё раз.';

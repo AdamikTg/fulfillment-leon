@@ -164,3 +164,29 @@ test('full stock list has warm vector disclosure and expands without another req
   await expect(dialog.getByText('Учебный товар 7')).toBeHidden();
   await expect(summary.locator('svg')).toHaveCount(1);
 });
+
+test('follow-ups send the previous question and answer until page refresh',async ({page})=>{
+  const sent=[];
+  await page.route('**/api/session',route=>route.fulfill({json:{signedIn:true,role:'staff'}}));
+  await page.route('**/api/workspace',route=>route.fulfill({json:{clients:[],org:null,numbers:{invoice:'001',act:'001'}}}));
+  await page.route('**/api/assistant/ask',route=>{
+    const data=route.request().postDataJSON();sent.push(data);
+    return route.fulfill({json:{kind:'general',message:data.history.length?'Пояснение по предыдущему вопросу.':'Первый ответ.'}});
+  });
+  await page.goto('/');
+  const launch=page.getByRole('button',{name:'ИИ-ассистент',exact:true});
+  await launch.click();
+  const dialog=page.getByRole('dialog',{name:'ИИ-ассистент'});
+  const input=dialog.getByRole('textbox',{name:'Ваш вопрос'});
+  await input.fill('Что такое FBO?');await input.press('Enter');
+  await expect(dialog.getByText('Первый ответ.',{exact:true})).toBeVisible();
+  await dialog.getByRole('button',{name:'Закрыть ассистента'}).click();
+  await launch.click();
+  await input.fill('А подробнее?');await input.press('Enter');
+  await expect(dialog.getByText('Пояснение по предыдущему вопросу.',{exact:true})).toBeVisible();
+  expect(sent[1].history).toEqual([{question:'Что такое FBO?',answer:'Первый ответ.'}]);
+  await page.reload();await launch.click();
+  await input.fill('А подробнее?');await input.press('Enter');
+  await expect(dialog.getByText('Первый ответ.',{exact:true})).toBeVisible();
+  expect(sent[2].history).toEqual([]);
+});

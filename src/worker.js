@@ -128,7 +128,7 @@ async function api(request, env, url) {
     const origin=request.headers.get('Origin');
     if(origin && origin!==url.origin && origin!==env.SITE_ORIGIN) return fail('Запрос отклонён.',403);
     if(!request.headers.get('Content-Type')?.startsWith('application/json')) return fail('Ожидается JSON.',415);
-    const bodyLimit=path==='/api/assistant/ask' ? 2048 :
+    const bodyLimit=path==='/api/assistant/ask' ? 49152 :
       path==='/api/catalog' ? CATALOG_BYTE_LIMIT+1024 :
       path==='/api/issue' || path==='/api/preview' ? 524288 : 200000;
     if(Number(request.headers.get('Content-Length'))>bodyLimit) return fail('Слишком много данных.',413);

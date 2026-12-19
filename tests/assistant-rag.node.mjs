@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {answerAssistant,planQuestion,parseSelection,decideOperation} from '../src/assistant-rag.js';
+import {answerAssistant,planQuestion,parseSelection,decideOperation,normalizeAssistantHistory} from '../src/assistant-rag.js';
+import {recentAssistantTurns} from '../src/assistant-history.js';
 import {requestHaiku} from '../src/clodex-haiku.mjs';
 let counter, observed, calls;
 const sample=[
@@ -24,7 +25,7 @@ function setup({rate=1, key='demo-key', enabled='1', products=sample}={}){
 }
 async function run(q,selection,opts) {
   const {request,env}=setup(opts);
-  const response=await answerAssistant(request,env,{question:q,context:opts?.context},{router:opts?.router??(async()=>null),ask:async(msg,config)=>{
+  const response=await answerAssistant(request,env,{question:q,context:opts?.context,history:opts?.history},{router:opts?.router??(async()=>null),ask:async(msg,config)=>{
     calls.push({msg,config});return typeof selection==='string'?selection:JSON.stringify({sources:selection});
   }});
   return {status:response.status,body:await response.json()};
@@ -179,7 +180,7 @@ test('agent chooses an allowlisted read tool for unfamiliar warehouse phrasing',
   const question='Кто из наших заказчиков ещё держит коробки на складе?';
   assert.equal(planQuestion(question).kind,'faq');
   let routed;
-  const route=async (...args)=>decideOperation(...args,{ask:async(msg,config)=>{
+  const route=async (q,prior,plan,env,{recent})=>decideOperation(q,prior,plan,env,{recent,ask:async(msg,config)=>{
     routed={msg,config};
     return JSON.stringify({operation:'positive',product:'коробки'});
   }});
@@ -192,7 +193,7 @@ test('agent chooses an allowlisted read tool for unfamiliar warehouse phrasing',
 });
 test('route never sends the literal customer number and rejects unknown operations',async()=>{
   const q='Что там на складе по клиенту 26?';
-  const route=async (...args)=>decideOperation(...args,{ask:async(msg)=>{
+  const route=async (q,prior,plan,env,{recent})=>decideOperation(q,prior,plan,env,{recent,ask:async(msg)=>{
     assert.doesNotMatch(msg.text,/клиенту 26/);
     assert.match(msg.text,/клиенту \[номер\]/);
     return JSON.stringify({operation:'delete-customer'});
@@ -218,6 +219,32 @@ test('known stock starts reading in parallel and returns the full list in one re
   assert.equal(reply.body.remaining.length,2);
   assert.equal(reply.body.total,7);
   assert.deepEqual(calls,[]);
+});
+test('rolling memory keeps the last 20 context turns, not warehouse rows',()=>{
+  const turns=Array.from({length:24},(_,i)=>({question:'Как устроен каталог: пример '+i,result:{kind:'faq',message:'Отдельный ответ '+i}}));
+  turns.push({question:'Товары клиента 2401', result:{kind:'stock',message:'Клиент 2401',rows:[{name:'PRIVATE_NAME_STOCK',stock:'99142'}]}});
+  const sent=recentAssistantTurns(turns);
+  assert.equal(sent.length,20);
+  assert.equal(sent[0].question,'Как устроен каталог: пример 5');
+  assert.equal(sent.at(-1).answer,'Показал найденные позиции и остатки из каталога.');
+  assert.doesNotMatch(JSON.stringify(sent),/PRIVATE_NAME_STOCK|99142/);
+  const recent=normalizeAssistantHistory(sent);
+  assert.match(recent.at(-1).question, /клиента \[номер\]/);
+  assert.doesNotMatch(JSON.stringify(recent),/2401/);
+  assert.equal(normalizeAssistantHistory([{question:'телефон: +7 900 000 00 00'}]).length,0);
+});
+test('a short follow-up uses the work discussion, but not a fresh page or an unrelated problem',async()=>{
+  const recent=[{question:'Что такое фулфилмент?',answer:'Хранение, упаковка и отправка товаров за продавца.'}];
+  const reply=await run('А можешь пояснить подробнее?', 'Например, продавец привозит товар, а склад собирает, упаковывает и передаёт заказы на доставку.', {
+    history:recent,
+    router:()=>{throw Error('Explanatory follow-up does not need a routing request.');},
+  });
+  assert.equal(reply.body.kind,'general');
+  assert.equal(calls.length,1);
+  assert.match(JSON.parse(calls[0].msg.text).recent[0].answer,/Хранение/);
+  assert.equal((await run('А можешь пояснить подробнее?', [], {history:[]})).body.kind,'note');
+  assert.equal((await run('А корень из 49?',[],{history:recent})).body.kind,'note');
+  assert.equal(calls.length,0);
 });
 test('Clodex contract pins Haiku and sends system instructions separately',async()=>{
   const response=await requestHaiku({system:'system rules',text:'retrieved sources',maxTokens:128},{
