@@ -3,6 +3,7 @@ import { OWNER } from '../telegram/command.mjs';
 import { advancePickup, collectPickup, hash, idPattern, latestStage, stageHistory, token, uuid, valid, plain } from './pickup.js';
 import { databaseBinding,transaction } from './database.js';
 import { verifyTelegramStaff,telegramStaffVersion } from './auth.js';
+import { activeStaff,activeStaffIds,staffRoutes } from './telegram-staff.js';
 import { clientHistory,validHistoryPage } from './client-history.js';
 
 const target = 'leonpacha01';
@@ -19,6 +20,13 @@ export function operatorRouter(getDatabase) {
     req.pickupDb = await getDatabase();
     req.owner = senderId === OWNER;
     next();
+  });
+
+  staffRoutes(router);
+  router.post('/staff-access',async(req,res)=>res.json({allowed:await activeStaff(req.pickupDb,req.body.senderId)}));
+  router.post('/staff-ids',async(req,res)=>{
+    if(!req.owner)return deny(res);
+    res.json({ids:await activeStaffIds(req.pickupDb)});
   });
 
   router.post('/claim',async (req,res) => {
@@ -73,10 +81,11 @@ export function operatorRouter(getDatabase) {
     const {rows:[operator]} = await req.pickupDb.query('SELECT telegram_id FROM pickup_operator WHERE singleton');
     req.canInvite=req.owner || operator?.telegram_id===req.body.senderId;
     const version=req.canInvite?null:await telegramStaffVersion(process.env);
-    const allowed=req.canInvite || Boolean(version && (await req.pickupDb.query(
+    const assigned=!req.canInvite && await activeStaff(req.pickupDb,req.body.senderId);
+    const allowed=req.canInvite || assigned || Boolean(version && (await req.pickupDb.query(
       'SELECT 1 FROM pickup_employee_sessions WHERE telegram_id=$1 AND auth_version=$2 AND expires>now()',
       [req.body.senderId,version])).rowCount);
-    if (req.path === '/access') return res.json({allowed,owner:req.owner,canInvite:req.canInvite,employee:allowed&&!req.canInvite});
+    if (req.path === '/access') return res.json({allowed,owner:req.owner,canInvite:req.canInvite,employee:allowed&&!req.canInvite&&!assigned,assigned});
     if (!allowed) return deny(res);
     next();
   });
