@@ -35,6 +35,25 @@ test('code, news and unrelated requests do not reach provider or database',async
     assert.equal(r.body.kind,'note'); assert.equal(calls.length,0); assert.equal(observed.length,0);
   }
 });
+test('each refusal names only the requested restriction',async()=>{
+  for(const q of ['Сделай код','Сделай код для сайта','Напиши скрипт на Python']) {
+    assert.equal((await run(q,[])).body.message,'Я не пишу код.');
+    assert.deepEqual(calls,[]);
+  }
+  assert.equal((await run('Какие сегодня новости?',[])).body.message,'Я не пересказываю новости.');
+  assert.deepEqual(calls,[]);
+  assert.equal(planQuestion('Как отличить фейковые новости?').kind,'general');
+  assert.equal(planQuestion('Что такое Python?').kind,'general');
+});
+test('grounded FAQ can paraphrase, with exact fallback for unsupported numbers',async()=>{
+  const question='Как скачать счёт?';
+  const response=await run(question,JSON.stringify({sources:['history'],answer:'Зайдите в «Историю», найдите счёт и нажмите «Скачать» рядом с ним.'}));
+  assert.equal(response.body.paraphrased,true);
+  assert.match(response.body.message,/Зайдите/);
+  assert.equal(response.body.articles[0].href,'#history');
+  const invented=await run(question,JSON.stringify({sources:['history'],answer:'Скачивание стоит 900 рублей.'}));
+  assert.equal(invented.body.paraphrased,false);
+});
 test('retrieves relevant support sources and does not send original prompt',async()=>{
   const r=await run('Как распечатать счёт? Обращение ABC-xyz', ['history']);
   assert.equal(r.body.articles[0].href,'#history');
@@ -98,7 +117,7 @@ test('ordinary general questions are answered without a database read or hidden 
   assert.equal(calls[0].msg.text,question);
   assert.equal(observed.length,2);
   assert.equal((await run('Как сделать чай?','Я Claude от Anthropic.')).body.message,'Я ИИ-ассистент SellersGroup.');
-  assert.match((await run('Что такое переменная?','```javascript\nconst x = 1;\n```')).body.message,/код не пишу/);
+  assert.match((await run('Что такое переменная?','```javascript\nconst x = 1;\n```')).body.message,/не пишу код/);
 });
 test('exact reports: client question clarifies and colloquial catalog requests use real stock',async()=>{
   const clarify=await run('Что там по клиенту 26?',[]);

@@ -31,7 +31,7 @@ export async function requestHaiku({ text, image, system, maxTokens = 512 } = {}
       'anthropic-version': '2023-06-01',
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ model: MODEL, max_tokens: Math.min(512, Math.max(32, Number(maxTokens) || 512)), ...(system ? {system} : {}), messages: [{ role: 'user', content }] }),
+    body: JSON.stringify({ model: MODEL, max_tokens: Math.min(768, Math.max(32, Number(maxTokens) || 512)), ...(system ? {system} : {}), messages: [{ role: 'user', content }] }),
   });
   if (!result.ok) throw new Error('Clodex returned HTTP ' + result.status + '.');
   const data = await result.json();

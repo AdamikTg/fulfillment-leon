@@ -119,7 +119,7 @@ export function bindAssistant(root,api,escape) {
           response.append(actions);
         }
         for(const article of result.articles??[]) {
-          appendText(response,'p',article.text);
+          if(!result.paraphrased) appendText(response,'p',article.text);
           const link=appendText(response,'a',article.title);
           if(['#new','#pickup','#catalog','#clients','#history','#org'].includes(article.href)) link.href=article.href;
         }
