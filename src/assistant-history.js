@@ -12,6 +12,7 @@ const recordLabels = {
   recall:'Напомнил предыдущий вопрос из этого чата.',
   'invoice-form':'Подготовил форму счёта в разделе «Новый документ».',
   'invoice-items':'Подобрал позиции каталога для добавления в счёт.',
+  'client-overview':'Показал сводку клиента по каталогу и заявкам.',
 };
 
 export function recentAssistantTurns(turns) {

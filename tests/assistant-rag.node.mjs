@@ -14,7 +14,7 @@ function setup({rate=1, key='demo-key', enabled='1', products=sample}={}){
   const request=new Request('https://example.test/api/assistant/ask',{headers:{cookie:'reestr_session='+'0'.repeat(64)}});
   const env={CLODEX_API_KEY:key,CLODEX_WEB_ASSISTANT_ENABLED:enabled,
     DB:{prepare(sql){observed.push(sql);
-      return {all:async()=>({results:[{code:'0026',name:'Учебный клиент 26'},{code:'18',name:'Учебный клиент 18'},{code:'31'},{code:'AB-4'}]}),bind(...args){return {first:async()=>{
+      return {all:async()=>({results:[{id:'card-26',code:'0026',name:'Учебный клиент 26'},{id:'card-18',code:'18',name:'Учебный клиент 18'},{code:'31'},{code:'AB-4'}]}),bind(...args){return {all:async()=>({results:args[0]==='card-26'?[{number:9003,submitted:'2026-12-17T00:00:00Z',collected:'12.000000',collected_unit:'коробок',stage:2}]:[]}),first:async()=>{
         if(sql.startsWith('INSERT INTO attempts')) return counter+=rate,rate;
         if(args[0]==='catalog') return JSON.stringify({products});
         if(args[0]==='9003') return {collected:'12.000000',collected_unit:'коробок',stage:2};
@@ -89,8 +89,8 @@ test('rejects invented output, refuses if disabled, limits provider calls',async
 test('greeting and brand have a safe fallback when the model is unavailable',async()=>{
   for(const [question,message] of [
     ['Привет!','Привет! Чем помочь?'],
-    ['Что за он агент?','Я ИИ-ассистент SellersGroup.'],
-    ['Ты кто?','Я ИИ-ассистент SellersGroup.'],
+    ['Что за он агент?','Я ИИ-ассистент SellersGroupAi.'],
+    ['Ты кто?','Я ИИ-ассистент SellersGroupAi.'],
     ['Спасибо','Пожалуйста! Если что, спрашивайте.'],
   ]) {
     assert.equal((await run(question,[],{key:''})).body.message,message);
@@ -108,12 +108,12 @@ test('capabilities are practical and voiced in the first person',async()=>{
 });
 test('questions about the model use a natural response without disclosing its name',async()=>{
   const question='На какой ты модели работаешь?';
-  const reply='Я помогаю на сайте SellersGroup. Название модели в чате не раскрываю.';
+  const reply='Я помогаю на сайте SellersGroupAi. Название модели в чате не раскрываю.';
   const r=await run(question,reply);
   assert.equal(r.body.message,reply);
   assert.equal(calls.length,1);
   assert.match(calls[0].msg.system,/не отвечай только одним представлением/i);
-  assert.equal((await run('Какая у тебя модель?','Я Haiku 5.5.')).body.message,'Я помогаю от имени SellersGroup. Точное название модели я не раскрываю.');
+  assert.equal((await run('Какая у тебя модель?','Я Haiku 5.5.')).body.message,'Я помогаю от имени SellersGroupAi. Точное название модели я не раскрываю.');
 });
 test('work questions can get a model answer while бытовые and homework stay out',async()=>{
   const question='Что такое фулфилмент?';
@@ -127,7 +127,7 @@ test('work questions can get a model answer while бытовые and homework st
     assert.match(outside.body.message,/только с вопросами по фулфилменту/);
     assert.deepEqual(calls,[]);
   }
-  assert.equal((await run('Что такое фулфилмент?','Я Claude от Anthropic.')).body.message,'Я ИИ-ассистент SellersGroup.');
+  assert.equal((await run('Что такое фулфилмент?','Я Claude от Anthropic.')).body.message,'Я ИИ-ассистент SellersGroupAi.');
   assert.match((await run('Что такое фулфилмент?','```javascript\nconst x = 1;\n```')).body.message,/объяснить подход словами/);
 });
 test('exact reports: client question clarifies and colloquial catalog requests use real stock',async()=>{
@@ -346,15 +346,43 @@ test('assistant recognizes the actual invoice request before a catalog lookup an
 test('add-to-invoice requests bring catalog rows but never stock as quantity or price',async()=>{
   const all=await run('Добавь товары клиента 26 в счёт',[]);
   assert.equal(all.body.kind,'invoice-items');
-  assert.deepEqual(all.body.invoice.rows,[{name:'Тестовая коробка',unit:'шт.',qty:'',price:''}]);
+  assert.deepEqual(all.body.invoice.rows,[{name:'Тестовая коробка',unit:'шт.',qty:'33',price:''}]);
   const stock=await run('Найди товары клиента 26',[]);
   const follow=await run('Добавь их в счёт',[],{context:stock.body.context});
   assert.equal(follow.body.kind,'invoice-items');
-  assert.equal(follow.body.invoice.rows.length,2);
+  assert.equal(follow.body.invoice.rows.length,1);
   const specific=await run('Добавь шуруповёрт в счёт клиента 26',[]);
-  assert.deepEqual(specific.body.invoice.rows.map(x=>x.name),['Шуруповёрт DeWolt']);
+  assert.match(specific.body.message,/не нашёл/);
   const missing=await run('Добавь товары в счёт',[]);
   assert.equal(missing.body.context.awaiting,'invoice-items');
   assert.equal((await run('26',[],{context:missing.body.context})).body.kind,'invoice-items');
   assert.notEqual((await run('Как добавить товары в счёт?',[])).body.kind,'invoice-items');
+});
+test('customer overview joins the same numbered customer to pickups and actual stock',async()=>{
+  for(const prompt of ['Дай данные клиента 26, заборы и товары','Что по клиенту под номером 26: какие товары и что с самовывозом?','Покажи заявки на забор и остатки 26-го клиента']) {
+    const reply=await run(prompt,[]);
+    assert.equal(reply.body.kind,'client-overview');
+    assert.match(reply.body.message,/Учебный клиент 26/);
+    assert.deepEqual(reply.body.pickups,[{number:'9003',date:'17.12.2026',stage:'Приняли на склад',collected:'12',unit:'коробок'}]);
+    assert.deepEqual(reply.body.invoiceOffer.rows,[{name:'Тестовая коробка',unit:'шт.',qty:'33',price:''}]);
+    assert.deepEqual(calls,[]);
+    assert.ok(observed.every(sql=>!sql.includes('phone')&&!sql.includes('address')&&!sql.includes('inn')));
+  }
+  const last=await run('Какой последний забор у клиента 26?',[]);
+  assert.equal(last.body.kind,'client-overview');
+  assert.equal(last.body.rows,undefined);
+  assert.equal(last.body.pickups[0].number,'9003');
+  const override=await run('Добавь товары клиента 26 в счёт по 2 шт',[]);
+  assert.equal(override.body.invoice.rows[0].qty,'2');
+  const excessive=await run('Добавь товары клиента 26 в счёт по 34 шт',[]);
+  assert.equal(excessive.body.kind,'note');
+  assert.match(excessive.body.message,/превышает остаток/);
+});
+test('the model can route unfamiliar wording to the same guarded client overview',async()=>{
+  const question='Открой профиль поставщика по клиенту 26';
+  const reply=await run(question,[],{router:async()=>({operation:'client-overview'})});
+  assert.equal(reply.body.kind,'client-overview');
+  assert.match(reply.body.message,/Учебный клиент 26/);
+  const noId=await run('Открой профиль клиента',[],{router:async()=>({operation:'client-overview'})});
+  assert.notEqual(noId.body.kind,'client-overview');
 });

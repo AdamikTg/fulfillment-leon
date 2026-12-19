@@ -11,7 +11,7 @@ const arrow='<svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" 
 export const assistantLauncher=()=>'<button class="btn assistant-launch" id="assistant-launch" type="button" aria-label="ИИ-ассистент" aria-haspopup="dialog" aria-controls="assistant-panel" aria-expanded="false">'+aiIcon+'<span>ИИ-ассистент</span></button>';
 
 export const assistantPanel=()=>'<dialog id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title"><div class="assistant-shell">'+
-  '<header class="assistant-head">'+aiIcon+'<div><h2 id="assistant-title">ИИ-ассистент</h2><p class="muted">SellersGroup</p></div>'+
+  '<header class="assistant-head">'+aiIcon+'<div><h2 id="assistant-title">ИИ-ассистент</h2><p class="muted">SellersGroupAi</p></div>'+
   '<button class="btn flat assistant-close" type="button" aria-label="Закрыть ассистента" autofocus>'+closeIcon+'</button></header>'+
   '<div class="assistant-body"><p>Спросите про товары, клиентов, остатки, заборы или документы.</p>'+
   '<div class="assistant-options"><button class="btn assistant-option" type="button" data-assistant-find>'+searchIcon+'Найти остаток товара'+arrow+'</button>'+
@@ -156,8 +156,9 @@ export function bindAssistant(root,api,escape,receiveInvoice,activeClient) {
           response.append(list);
         }
         const addFact=(host,row)=>{
+
           const card=document.createElement('div');card.className='assistant-fact';
-          if(result.kind==='stock') {
+          if(result.kind==='stock'||result.kind==='client-overview') {
             appendText(card,'strong',row.name);
             appendText(card,'p',(row.client?'Клиент №'+row.client+' · ':'')+'Остаток: '+(row.stock===null?'не указан':row.stock+' шт.'));
           } else {
@@ -166,6 +167,22 @@ export function bindAssistant(root,api,escape,receiveInvoice,activeClient) {
           }
           host.append(card);
         };
+        if(result.kind==='client-overview'&&result.pickups){
+          appendText(response,'strong','Заборы');
+          if(result.pickupNote) appendText(response,'p',result.pickupNote);
+          else if(!result.pickups.length) appendText(response,'p','Заявок на забор нет.');
+          else for(const row of result.pickups){
+            const card=document.createElement('div');card.className='assistant-fact';
+            appendText(card,'strong','№'+row.number+' · '+row.stage);
+            if(row.date) appendText(card,'p',row.date);
+            if(row.collected!==null) appendText(card,'p','Количество при заборе: '+row.collected+(row.unit?' '+row.unit:''));
+            response.append(card);
+          }
+        }
+        if(result.kind==='client-overview'&&result.rows){
+          appendText(response,'strong','Товары в каталоге: '+result.total);
+          if(!result.rows.length)appendText(response,'p','Товаров в каталоге не найдено.');
+        }
         for(const row of result.rows??[]) addFact(response,row);
         if(result.remaining?.length){
           const details=document.createElement('details');
@@ -186,6 +203,20 @@ export function bindAssistant(root,api,escape,receiveInvoice,activeClient) {
           if(turn.fullListOpen){details.open=true;syncList();}
           details.addEventListener('toggle',syncList);
           response.append(details);
+        }
+        if(result.invoiceOffer&&receiveInvoice){
+          const actions=document.createElement('div');actions.className='assistant-replies';
+          if(!result.offerApplied){
+            const action=appendText(actions,'button','Добавить в счёт');
+            action.type='button';action.className='btn';
+            action.onclick=()=>{
+              const issue=receiveInvoice(result.invoiceOffer,panel);
+              if(typeof issue==='string'){result.offerNote=issue;renderCurrent?.(true);}
+              if(issue===true){result.offerApplied=true;result.offerNote='';renderCurrent?.(false);}
+            };
+          } else appendText(actions,'span','Добавлено в счёт').className='muted';
+          if(result.offerNote)appendText(actions,'p',result.offerNote);
+          response.append(actions);
         }
         if(turn===turns.at(-1)&&!result.applied&&['invoice-form','invoice-items'].includes(result.kind)&&result.invoice&&receiveInvoice){
           const action=appendText(response,'button',result.kind==='invoice-items'?'Добавить позиции в счёт':'Открыть заполненный счёт');

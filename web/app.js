@@ -256,7 +256,8 @@ function appendAssistantItems(invoice,assistant) {
   if((draft.clientId||draft.testInvoice)&&invoiceClientCode(assistantActiveClient())!==client)
     return 'В открытом счёте выбран другой клиент. Чтобы не смешивать товары, я ничего не добавил.';
   const rows=Array.isArray(invoice.rows)?invoice.rows.filter(row=>clean(row?.name)&&clean(row.name).length<=240)
-    .map(row=>({name:clean(row.name),unit:clean(row.unit).slice(0,18)||'шт.',qty:'',price:''})):[];
+    .map(row=>({name:clean(row.name),unit:clean(row.unit).slice(0,18)||'шт.',
+      qty:/^[1-9]\d{0,9}$/.test(clean(row.qty))?clean(row.qty):'',price:''})):[];
   if(!rows.length)return 'Нет позиций для добавления.';
   if(draft.rows.filter(hasPosition).length+rows.length>MAX_ROWS)return 'Позиции не добавлены: в счёте может быть не больше '+MAX_ROWS+' строк.';
   const cards=desk.clients.filter(item=>invoiceClientCode(item.code)===client);
@@ -265,7 +266,7 @@ function appendAssistantItems(invoice,assistant) {
   if(page!=='new'){history.replaceState(null,'','#new');openPage('new');}
   else renderEditor();
   addPositions(rows);
-  showNotice('Добавлено позиций: '+rows.length+'. '+(!draft.clientId&&!draft.testInvoice?'Выберите клиента, укажите количество и цены.':'Укажите количество и цены.'));
+  showNotice('Добавлено позиций: '+rows.length+'. '+(!draft.clientId&&!draft.testInvoice?'Выберите клиента и укажите цены.':'Проверьте количество и укажите цены.'));
   return true;
 }
 function receiveAssistantInvoice(invoice,assistant) {

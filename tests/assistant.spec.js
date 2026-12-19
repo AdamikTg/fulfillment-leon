@@ -259,9 +259,27 @@ test('assistant fills the actual document form, protects changes, and never save
   await expect(page.locator('#name-0')).toHaveValue('Моя строка');
   await expect(page.locator('#name-1')).toHaveValue('Тестовая коробка');
   await expect(page.locator('#name-2')).toHaveValue('Тестовый пакет');
-  await expect(page.locator('#qty-1')).toHaveValue('');
+  await expect(page.locator('#qty-1')).toHaveValue('12');
   await expect(page.locator('#price-1')).toHaveValue('');
   await expect(page.getByRole('button',{name:'Сохранить и скачать PDF'})).toBeDisabled();
   expect(await (await page.request.get('/api/history')).json()).toHaveLength(1);
+  const summaryPage=await page.context().newPage();
+  await summaryPage.goto('/');
+  await summaryPage.getByRole('button',{name:'ИИ-ассистент',exact:true}).click();
+  const summary=summaryPage.getByRole('dialog',{name:'ИИ-ассистент'});
+  await summary.getByRole('textbox',{name:'Ваш вопрос'}).fill('Данные клиента 26: товары и заборы');
+  await summary.getByRole('button',{name:'Отправить вопрос',exact:true}).click();
+  await expect(summary.getByText('SellersGroupAi',{exact:true})).toBeVisible();
+  await expect(summary.getByText('Товары в каталоге: 3',{exact:true})).toBeVisible();
+  await expect(summary.getByText('Заборы',{exact:true})).toBeVisible();
+  await summary.getByRole('button',{name:'Добавить в счёт',exact:true}).click();
+  await expect(summaryPage.locator('#name-0')).toHaveValue('Тестовая коробка');
+  await expect(summaryPage.locator('#qty-0')).toHaveValue('12');
+  await expect(summaryPage.locator('#name-1')).toHaveValue('Тестовый пакет');
+  await expect(summaryPage.locator('#qty-1')).toHaveValue('35');
+  await expect(summaryPage.locator('#price-1')).toHaveValue('');
+  await expect(summaryPage.locator('#name-2')).toHaveCount(0);
+  expect(await (await summaryPage.request.get('/api/history')).json()).toHaveLength(1);
+
 
 });
