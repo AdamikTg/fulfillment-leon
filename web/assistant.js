@@ -127,6 +127,22 @@ export function bindAssistant(root,api,escape) {
         const animate=Boolean(turn.reveal&&scroll&&panel.open&&turn===turns.at(-1));
         turn.reveal=false;
         if(result.message) revealMessage(response,result.message,animate);
+        if(result.kind==='stock-by-client'){
+          if(result.clients?.length){
+            const list=document.createElement('ul');
+            list.className='assistant-client-list';
+            list.setAttribute('aria-label','Клиенты по остаткам каталога');
+            for(const row of result.clients){
+              const card=document.createElement('li');
+              appendText(card,'strong',row.name?'№'+row.number+' · '+row.name:'Клиент №'+row.number);
+              appendText(card,'span',row.quantity===0?'0 шт.':row.quantity.toLocaleString('ru-RU')+' шт. · позиций: '+row.positions);
+              list.append(card);
+            }
+            response.append(list);
+          }
+          if(result.notes) appendText(response,'p',result.notes).className='muted';
+          const link=appendText(response,'a','Открыть каталог товаров');link.href='#catalog';
+        }
         if(result.kind==='client-numbers'&&result.numbers?.length){
           const list=document.createElement('ul');
           list.className='assistant-number-list';

@@ -13,7 +13,7 @@ function setup({rate=1, key='demo-key', enabled='1'}={}){
   const request=new Request('https://example.test/api/assistant/ask',{headers:{cookie:'reestr_session='+'0'.repeat(64)}});
   const env={CLODEX_API_KEY:key,CLODEX_WEB_ASSISTANT_ENABLED:enabled,
     DB:{prepare(sql){observed.push(sql);
-      return {all:async()=>({results:[{code:'0026'},{code:'18'},{code:'31'},{code:'AB-4'}]}),bind(...args){return {first:async()=>{
+      return {all:async()=>({results:[{code:'0026',name:'Учебный клиент 26'},{code:'18',name:'Учебный клиент 18'},{code:'31'},{code:'AB-4'}]}),bind(...args){return {first:async()=>{
         if(sql.startsWith('INSERT INTO attempts')) return counter+=rate,rate;
         if(args[0]==='catalog') return JSON.stringify({products:sample});
         if(args[0]==='9003') return {collected:'12.000000',collected_unit:'коробок',stage:2};
@@ -153,6 +153,25 @@ test('a list of internal client numbers comes from the website only',async()=>{
   }
   assert.equal((await run('Покажи номера телефонов клиентов',[],{key:''})).body.message,
     'Я могу показать только внутренние номера клиентов, не телефоны.');
+});
+test('clients with remaining products are computed from positive catalog balances, never from help',async()=>{
+  for(const prompt of ['назови всех клиентов у которых есть еще товары','У кого ещё остался товар?','У каких клиентов ещё есть остатки?']) {
+    const reply=await run(prompt,[],{key:''});
+    assert.equal(reply.body.kind,'stock-by-client');
+    assert.deepEqual(reply.body.clients,[
+      {number:'026',name:'Учебный клиент 26',positions:1,quantity:33},
+      {number:'31',name:null,positions:1,quantity:18},
+    ]);
+    assert.deepEqual(calls,[]);
+    assert.ok(observed.every(sql=>!sql.includes('phone')&&!sql.includes('address')&&!sql.includes('inn')));
+  }
+  const specific=await run('У кого из клиентов есть шуруповёрты?',[],{key:''});
+  assert.deepEqual(specific.body.clients,[{number:'31',name:null,positions:1,quantity:18}]);
+  const count=await run('У скольких клиентов есть товары?',[],{key:''});
+  assert.equal(count.body.kind,'stock-by-client');
+  assert.match(count.body.message,/: 2\./);
+  assert.deepEqual(count.body.clients,[]);
+  assert.equal(planQuestion('Как добавить клиента и товар?').kind,'faq');
 });
 test('Clodex contract pins Haiku and sends system instructions separately',async()=>{
   const response=await requestHaiku({system:'system rules',text:'retrieved sources',maxTokens:128},{

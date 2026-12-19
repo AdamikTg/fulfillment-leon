@@ -33,14 +33,30 @@ const forwardClient=/(?:^|[^\p{L}\p{N}])клиент[а-я]*\s*(?:№|#|номе
 const reverseClient=/(?:^|[^\p{L}\p{N}])(?:№|#)?\s*(\d{1,10})(?:\s*[-–](?:го|му|й|ый|ому))?\s*(?:по\s+)?клиент[а-я]*(?![а-я])/u;
 const validClient=code=>typeof code==='string' && /^\d{1,10}$/.test(code) && /[1-9]/.test(code);
 const how=/^(?:(?:привет|здравствуйте|добрый день)\s*[,!.]?\s*)?(?:как|где)\s+(?:найти|узна|смотр|посмотр|провер|меня|измен|ввести|указать|обнов)/u;
+function inventoryRollup(text) {
+  const who=/клиент[а-я]*|у кого|у скольких|(?:^|[\s,])кто(?:$|[\s,])|чей запас|чьи товары/u;
+  const stock=/товар[а-я]*|позици[а-я]*|остат[а-я]*|налич[а-я]*|остал[а-я]*|склад[а-я]*/u;
+  const asksProductState=/у кого|у скольких|какие клиенты|всех клиент|все клиенты|каких клиент|кто из клиент|сколько клиент|клиент[а-я]*.{0,30}(?:котор[а-я]*|с\s+\S+)|чьи товары|клиент[а-я]*\s+еще/u;
+  if(!who.test(text)||!asksProductState.test(text)||(!stock.test(text)&&!/(?:есть|остал[а-я]*|име[а-я]*|законч[а-я]*)/u.test(text)))return null;
+  if(/заявк|забор|отгруз|поставк|накладн|счет|доступ|право|парол|телефон|адрес|клиент[а-я]*\s+№?\s*\d|как\s+(?:измен|обнов|загруз|удал)/u.test(text)) return null;
+  const zero=/без\s+(?:товар|остат)|нет\s+(?:товар|остат)|нулев[а-я]*\s+(?:остат|запас)|ничего\s+не\s+остал/u.test(text);
+  const ranked=/больше всего|по убыванию|топ|сам[а-я]*\s+(?:больш|высок)/u.test(text);
+  const countOnly=/^\s*(?:а\s+)?(?:у скольких|сколько клиент)/u.test(text);
+  const ignore=/^(?:у|из|кого|кто|уже|ли|или|с|есть|нет|еще|сколько|скольких|чьи|чей|какие|каких|все|всех|что|как|где|на|по|в|за|без|и|котор[а-я]*|них|сейчас|сегодня|пока|больше|всего|топ|сам[а-я]*|по|убыванию|пожалуйста|назови|покажи|найди|выведи|проверь|перечисли|напиши|скажи|выясни|остат[а-я]*|товар[а-я]*|клиент[а-я]*|остал[а-я]*|налич[а-я]*|склад[а-я]*|каталог[а-я]*|положительн[а-я]*|ненулев[а-я]*|нулев[а-я]*|запас[а-я]*|позици[а-я]*|ничего|не|номер[а-я]*|список)$/u;
+  const product=words(text).filter(word=>!ignore.test(word));
+  return {kind:'stock-by-client',zero,ranked,countOnly,product};
+}
+
 export function planQuestion(question,context={}) {
   const clean=normalize(question);
   const refused=restriction(clean);
   if(refused) return {kind:'refuse',message:refused};
   const simple=clean.replace(/[!?.…,]+/gu,'').trim();
   const asksClientNumbers=/клиент/u.test(simple) && /номер[а-я]*|код[а-я]*|\bid\b/u.test(simple) && !/\d/u.test(simple);
-  if(asksClientNumbers&&/(?:телефон[а-я]*|мобильн|контактн|для звонк)/u.test(simple))
+  if(/клиент/u.test(simple)&&/(?:телефон[а-я]*|мобильн|контактн|для звонк)/u.test(simple))
     return {kind:'social',message:'Я могу показать только внутренние номера клиентов, не телефоны.'};
+  const rollup=inventoryRollup(simple);
+  if(rollup) return rollup;
   if(asksClientNumbers&&/(?:все|какие|список|перечисл|скажи|покажи|выведи|назови|сколько|^номера|^коды)/u.test(simple))
     return {kind:'client-numbers'};
   if(/(?:какая|какой|чья|на какой|что за)\s+.{0,28}(?:модел[а-я]*|ии)|(?:на\s+чем|на\s+каком)\s+(?:ты\s+)?(?:работаешь|основан)|(?:твоя|ваша)\s+модел|(?:на какой модели|what model|which model)|^ты\s+(?:claude|haiku|chatgpt)/iu.test(simple))
@@ -118,23 +134,79 @@ async function generalAnswer(ask,env,question,aboutModel=false) {
     return json({kind:'general',message:asFirstPerson(message).slice(0,2600)});
   } catch {return fail(busy,503);}
 }
-async function knownClientNumbers(env) {
+async function clientStockSources(env,withNames=false) {
   const {DB:db}=env;
   const pg=Boolean(env.VERCEL||env.DATABASE_URL||env.POSTGRES_URL);
-  const sql=pg?"SELECT data::jsonb ->> 'code' AS code FROM clients"
-    :"SELECT json_extract(data, '$.code') AS code FROM clients";
-  const [cards,value]=await Promise.all([db.prepare(sql).all(),setting(db,'catalog')]);
-  const catalog=JSON.parse(value||'null');
+  const codeExpr=pg?"data::jsonb ->> 'code'":"json_extract(data, '$.code')";
+  const [cards,value]=await Promise.all([
+    db.prepare('SELECT '+(withNames?'name, ':'')+codeExpr+' AS code FROM clients').all(),
+    setting(db,'catalog'),
+  ]);
+  return {cards:cards.results,products:JSON.parse(value||'null')?.products??[]};
+}
+const extraValue=(item,key)=>item.extra?.find(pair=>pair[0]===key)?.[1]??'';
+const numericClient=value=>typeof value==='string' && validClient(value.trim()) ? value.trim() : null;
+
+async function knownClientNumbers(env) {
+  const {cards,products}=await clientStockSources(env);
   const unique=new Map();
   function add(candidate) {
-    const number=typeof candidate==='string'?candidate.trim():'';
-    if(!validClient(number))return;
+    const number=numericClient(candidate);
+    if(!number)return;
     const key=clientCode(number);
     if(!unique.has(key)||unique.get(key).length<number.length) unique.set(key,number);
   }
-  for(const item of cards.results) add(item.code);
-  for(const item of catalog?.products??[]) add(item.extra?.find(pair=>pair[0]==='Номер клиента')?.[1]);
+  for(const item of cards) add(item.code);
+  for(const item of products) add(extraValue(item,'Номер клиента'));
   return [...unique.values()].sort((a,b)=>Number(a)-Number(b));
+}
+const trimEnding=word=>word.length>=6?word.replace(/(?:иями|ами|ями|ыми|ими|ого|ему|ое|ая|ого|ый|ые|ие|ой|ов|ев|ей|ы|и|а|я|у|ю)$/u,''):word;
+function containsProduct(item,filter) {
+  if(!filter.length)return true;
+  const name=terms(item.name);
+  const nameWords=words(name);
+  return filter.every(term=>{
+    if(name.includes(term))return true;
+    const stem=trimEnding(term);
+    return stem.length>=4&&nameWords.some(word=>trimEnding(word)===stem);
+  });
+}
+export async function answerStockByClient(env,plan) {
+  const {cards,products}=await clientStockSources(env,!plan.countOnly);
+  const names=new Map();
+  for(const card of cards) {
+    const number=numericClient(card.code);
+    if(!number||typeof card.name!=='string'||!card.name.trim())continue;
+    const key=clientCode(number);
+    const name=card.name.trim();
+    if(!names.has(key))names.set(key,name);
+    else if(names.get(key)!==name)names.set(key,null);
+  }
+  const byClient=new Map();
+  for(const item of products) {
+    if(!containsProduct(item,plan.product))continue;
+    const amount=extraValue(item,'Остаток, шт.');
+    const number=numericClient(extraValue(item,'Номер клиента'));
+    if(!number)continue;
+    const key=clientCode(number);
+    const row=byClient.get(key)??{number,name:names.get(key)??null,positions:0,quantity:0,zero:0,unknown:0};
+    if(number.length>row.number.length)row.number=number;
+    if(!/^\d{1,12}$/u.test(amount)) row.unknown++;
+    else if(Number(amount)===0)row.zero++;
+    else {row.positions++;row.quantity+=Number(amount);}
+    byClient.set(key,row);
+  }
+  const scoped=plan.product.length>0;
+  const sorted=[...byClient.values()].filter(row=>plan.zero?row.zero>0&&row.positions===0&&row.unknown===0:row.positions>0)
+    .sort((a,b)=>(plan.ranked?b.quantity-a.quantity:0)||Number(a.number)-Number(b.number));
+  const qualifier=plan.zero?'с записанным нулевым остатком':'с положительным остатком';
+  const empty=plan.zero?'не нашёл клиентов, у которых по всем подходящим позициям записан ноль. Пустой остаток не считаю нулём.'
+    :'не нашёл клиентов с положительным остатком'+(scoped?' по этому товару.':'.');
+  return json({kind:'stock-by-client',message:sorted.length?'По каталогу я нашёл клиентов '+qualifier+': '+sorted.length+'.'
+    :'По каталогу я '+empty,
+    clients:plan.countOnly?[]:sorted.map(({number,name,positions,quantity})=>({number,name,positions,quantity})),
+    notes:plan.zero?'Клиентов без записанного остатка не считал.':'Это данные каталога, не проверка фактического наличия на складе.',
+  });
 }
 export async function collectRecords(db,plan) {
   if(plan.kind==='stock') {
@@ -220,6 +292,7 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku}={}) {
   const plan=planQuestion(body.question,prior);
   if(plan.kind==='refuse') return json({kind:'note',message:plan.message});
   if(plan.kind==='social') return json({kind:'note',message:plan.message});
+  if(plan.kind==='stock-by-client') return answerStockByClient(env,plan);
   if(plan.kind==='client-numbers') {
     const numbers=await knownClientNumbers(env);
     return json({kind:'client-numbers',numbers,message:numbers.length?
