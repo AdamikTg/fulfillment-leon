@@ -391,3 +391,6 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 .assistant-fact {padding-block:3px}
 .assistant-fact p {font-size:13px;color:var(--muted)}
 .assistant-form .assistant-back {justify-self:start;min-height:44px;padding-inline:0;color:var(--accent)}
+.assistant-replies {display:flex;flex-wrap:wrap;gap:6px;margin-top:3px}
+.assistant-replies .btn {min-height:44px;background:var(--white);font-size:13px;text-align:left}
+.assistant-answer p {white-space:pre-line}

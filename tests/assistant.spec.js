@@ -79,7 +79,7 @@ test('chat requests stay on the site and show cited help and factual results',as
   const launcher=page.getByRole('button',{name:'ИИ-ассистент',exact:true});
   await launcher.click();
   const dialog=page.getByRole('dialog',{name:'ИИ-ассистент'});
-  const chat=dialog.getByRole('textbox',{name:'Вопрос по фулфилменту'});
+  const chat=dialog.getByRole('textbox',{name:'Ваш вопрос'});
   await expect(chat).toBeVisible();
   expect(questions).toEqual([]);
   await chat.fill('Как скачать счёт?');

@@ -10,17 +10,17 @@ const arrow='<svg aria-hidden="true" width="17" height="17" viewBox="0 0 18 18" 
 export const assistantLauncher=()=>'<button class="btn assistant-launch" id="assistant-launch" type="button" aria-label="ИИ-ассистент" aria-haspopup="dialog" aria-controls="assistant-panel" aria-expanded="false">'+aiIcon+'<span>ИИ-ассистент</span></button>';
 
 export const assistantPanel=()=>'<dialog id="assistant-panel" class="assistant-panel" aria-labelledby="assistant-title"><div class="assistant-shell">'+
-  '<header class="assistant-head">'+aiIcon+'<div><h2 id="assistant-title">ИИ-ассистент</h2><p class="muted">Haiku 5.5 · фулфилмент</p></div>'+
+  '<header class="assistant-head">'+aiIcon+'<div><h2 id="assistant-title">ИИ-ассистент</h2><p class="muted">SellersGroup</p></div>'+
   '<button class="btn flat assistant-close" type="button" aria-label="Закрыть ассистента" autofocus>'+closeIcon+'</button></header>'+
-  '<div class="assistant-body"><p>Спросите про документы, остатки или статус забора.</p>'+
+  '<div class="assistant-body"><p>Спросите про документы, остатки, заборы или просто задайте обычный вопрос.</p>'+
   '<div class="assistant-options"><button class="btn assistant-option" type="button" data-assistant-find>'+searchIcon+'Найти остаток товара'+arrow+'</button>'+
   '<a class="btn assistant-option" href="#pickup">Открыть заборы'+arrow+'</a><a class="btn assistant-option" href="#history">Открыть историю документов'+arrow+'</a></div>'+
   '<div class="assistant-conversation" role="log" aria-label="Ответы ассистента"></div>'+
   '<p id="assistant-status" class="assistant-status" role="status" aria-live="polite"></p><ul class="assistant-results" aria-label="Найденные товары" hidden></ul></div>'+
-  '<form id="assistant-chat" class="assistant-form"><label for="assistant-question">Вопрос по фулфилменту</label><div class="assistant-input-row">'+
+  '<form id="assistant-chat" class="assistant-form"><label for="assistant-question">Ваш вопрос</label><div class="assistant-input-row">'+
   '<input id="assistant-question" class="input" placeholder="Например: как скачать счёт?" maxlength="300" autocomplete="off" required>'+
   '<button class="btn primary" type="submit" aria-label="Отправить вопрос">'+sendIcon+'</button></div>'+
-  '<p class="muted">Haiku через Clodex получает только подходящие выдержки и выбранные данные по вопросу. Сами записи не меняются.</p></form>'+
+  '<p class="muted">Ответы формирует ИИ-сервис. Не указывайте пароли и личные данные. Записи на сайте не меняются.</p></form>'+
   '<form id="assistant-catalog" class="assistant-form" role="search" hidden><label for="assistant-query">Поиск по каталогу</label><div class="assistant-input-row">'+
   '<input id="assistant-query" class="input" placeholder="Название, артикул или № клиента" maxlength="160" autocomplete="off" required>'+
   '<button class="btn primary" type="submit" aria-label="Искать">'+searchIcon+'</button></div>'+
@@ -40,6 +40,7 @@ export function bindAssistant(root,api,escape) {
   const query=form.querySelector('input');
   let generation=0;
   let chatGeneration=0;
+  let chatContext={};
   function showCatalog(mode,focus=true) {
     form.hidden=!mode; chat.hidden=mode;
     if(!mode) {results.hidden=true;status.textContent='';}
@@ -55,6 +56,7 @@ export function bindAssistant(root,api,escape) {
   panel.addEventListener('close',()=>{
     generation++;
     chatGeneration++;
+    chatContext={};
     conversation.replaceChildren();
     chat.reset();
     chat.querySelector('button').disabled=false;
@@ -80,6 +82,7 @@ export function bindAssistant(root,api,escape) {
     const run=++chatGeneration;
     const button=chat.querySelector('button');
     button.disabled=true;
+    conversation.querySelectorAll('.assistant-replies').forEach(node=>node.remove());
     const entry=document.createElement('section');
     entry.className='assistant-turn';
     appendText(entry,'p',text).className='assistant-question';
@@ -90,9 +93,10 @@ export function bindAssistant(root,api,escape) {
     question.value='';
     entry.scrollIntoView({block:'end'});
     try {
-      const result=await api('/api/assistant/ask','POST',{question:text});
+      const result=await api('/api/assistant/ask','POST',{question:text,context:chatContext});
       if(!panel.isConnected||!panel.open||run!==chatGeneration) return;
       response.replaceChildren();
+      if(Object.hasOwn(result,'context')) chatContext=result.context??{};
       if(result.message) appendText(response,'p',result.message);
       for(const row of result.rows??[]) {
         const card=document.createElement('div');card.className='assistant-fact';
@@ -105,7 +109,17 @@ export function bindAssistant(root,api,escape) {
         }
         response.append(card);
       }
-      if(result.more) appendText(response,'p','Показаны первые 5. Уточните товар или артикул.');
+      if(result.more && !result.hasNext) appendText(response,'p','Показаны первые 5. Уточните товар или артикул.');
+      const choices=result.hasNext?['Показать ещё']:(result.choices??[]);
+      if(choices.length){
+        const actions=document.createElement('div');actions.className='assistant-replies';
+        for(const label of choices){
+          const chip=appendText(actions,'button',label);
+          chip.type='button';chip.className='btn';
+          chip.onclick=()=>{if(!button.disabled){question.value=label;chat.requestSubmit();}};
+        }
+        response.append(actions);
+      }
       for(const article of result.articles??[]) {
         appendText(response,'p',article.text);
         const link=appendText(response,'a',article.title);
