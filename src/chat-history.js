@@ -4,7 +4,7 @@ import { idPattern, plain, uuid, valid } from './pickup.js';
 import { transaction } from './database.js';
 import { pickupAmount } from '../telegram/pickup-fields.mjs';
 import { linkHistory } from './client-history.js';
-import { historySource } from '../telegram/history-import.mjs';
+import { historyChatId, historySource } from '../telegram/history-import.mjs';
 
 const cap=2000;
 const gone=res=>res.status(409).json({error:'Откройте подтверждение для этого чата заново.'});
@@ -21,7 +21,7 @@ export function historyRouter(getDatabase) {
   router.use(json({limit:'450kb'}));
   router.use(async(req,res,next)=>{
     if (req.body?.senderId!==OWNER) return res.sendStatus(403);
-    if (!valid(req.body.chat,idPattern)) return res.sendStatus(400);
+    if (!valid(req.body.chat,historyChatId)) return res.sendStatus(400);
     req.db=await getDatabase();
     next();
   });
@@ -29,9 +29,25 @@ export function historyRouter(getDatabase) {
     const {rows}=await req.db.query("SELECT chat_id,label,consent FROM pickup_history_chats WHERE consent<>'no' ORDER BY chat_id DESC LIMIT 20");
     res.json({chats:rows});
   });
+  router.post('/register-group',async(req,res)=>{
+    const {chat,label}=req.body;
+    if (!chat.startsWith('-') || !plain(label,160)) return res.sendStatus(400);
+    const result=await transaction(req.db,async client=>{
+      const {rows:[group]}=await client.query('SELECT active FROM telegram_connected_groups WHERE chat_id=$1 FOR SHARE',[chat]);
+      if (!group?.active) return null;
+      const {rows:[created]}=await client.query(
+        "INSERT INTO pickup_history_chats (chat_id,connection_id,label,consent,display_name) VALUES ($1,$2,$3,'asked',$3) ON CONFLICT DO NOTHING RETURNING consent",
+        [chat,'group:'+chat,label]);
+      if (created) return {prompt:true,consent:'asked'};
+      const {rows:[record]}=await client.query('SELECT consent FROM pickup_history_chats WHERE chat_id=$1 AND connection_id=$2',[chat,'group:'+chat]);
+      return record || null;
+    });
+    if (!result) return gone(res);
+    res.json(result);
+  });
   router.post('/observe',async(req,res)=>{
     const {chat,connection,label,displayName}=req.body;
-    if (!plain(connection,128) || !plain(label,160) || (displayName && !plain(displayName,160))) return res.sendStatus(400);
+    if (chat.startsWith('-') || !plain(connection,128) || !plain(label,160) || (displayName && !plain(displayName,160))) return res.sendStatus(400);
     const {rows:[created]}=await req.db.query(
       "INSERT INTO pickup_history_chats (chat_id,connection_id,label,consent,display_name) VALUES ($1,$2,$3,'asked',$4) ON CONFLICT DO NOTHING RETURNING consent",
       [chat,connection,label,displayName||null]);
@@ -57,8 +73,8 @@ export function historyRouter(getDatabase) {
     if (!record) return gone(res);
     const search=plain(query,150);
     const {rows}=await req.db.query(candidateSelect+(
-      search ? ' WHERE (p.telegram_id IS NULL OR p.telegram_id=$1) AND (position(lower($2) in lower(c.name))>0 OR c.inn=$2)' :
-        ' WHERE p.telegram_id=$1 OR (p.telegram_id IS NULL AND lower(c.name)=lower($2))'
+      search ? ' WHERE ($1::bigint < 0 OR p.telegram_id IS NULL OR p.telegram_id=$1) AND (position(lower($2) in lower(c.name))>0 OR c.inn=$2)' :
+        ' WHERE p.telegram_id=$1 OR (($1::bigint < 0 OR p.telegram_id IS NULL) AND lower(c.name)=lower($2))'
     )+' ORDER BY (p.telegram_id=$1) DESC NULLS LAST,c.name,c.id LIMIT 9',[chat,search || record.display_name || record.label]);
     res.json({clients:rows.slice(0,8),more:rows.length>8});
   });
@@ -68,7 +84,7 @@ export function historyRouter(getDatabase) {
     const {rows:[updated]}=await req.db.query(`
       UPDATE pickup_history_chats h SET consent='verify',client_id=c.id
       FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id
-      WHERE h.chat_id=$1 AND h.consent='select' AND c.id=$2 AND (p.telegram_id IS NULL OR p.telegram_id=$1)
+      WHERE h.chat_id=$1 AND h.consent='select' AND c.id=$2 AND ($1::bigint < 0 OR p.telegram_id IS NULL OR p.telegram_id=$1)
       RETURNING c.name`,[chat,clientId]);
     if (!updated) return gone(res);
     res.json(updated);
@@ -86,7 +102,7 @@ export function historyRouter(getDatabase) {
           message.entries.length>=1 && message.entries.length<=12 && message.entries.every(eligibleEntry))) return res.sendStatus(422);
     const result=await transaction(req.db,async client=>{
       const {rows:[selected]}=await client.query(
-        "SELECT client_id FROM pickup_history_chats WHERE chat_id=$1 AND connection_id=$2 AND consent='ready' AND client_id IS NOT NULL FOR UPDATE",[chat,connection]);
+        "SELECT client_id FROM pickup_history_chats WHERE chat_id=$1 AND connection_id=$2 AND consent='ready' AND client_id IS NOT NULL AND (chat_id>0 OR EXISTS (SELECT 1 FROM telegram_connected_groups g WHERE g.chat_id=pickup_history_chats.chat_id AND g.active)) FOR UPDATE",[chat,connection]);
       if (!selected) return null;
       const {rows:[total]}=await client.query(
         'SELECT count(*)::int AS count FROM pickup_history_evidence WHERE chat_id=$1',[chat]);

@@ -6,7 +6,7 @@ import { migrateDatabase, openDatabase } from '../src/database.js';
 import { mountTelegram } from '../src/telegram.js';
 import { OWNER, STAFF } from './command.mjs';
 
-test('PostgreSQL: авторизация, обособленная заявка, одна группа, дубликат и сброс', {
+test('PostgreSQL: авторизация, обособленная заявка, несколько групп, дубликат и отдельный сброс', {
   skip: !process.env.TELEGRAM_TEST_DATABASE_URL,
 }, async () => {
   const url = new URL(process.env.TELEGRAM_TEST_DATABASE_URL);
@@ -36,7 +36,8 @@ test('PostgreSQL: авторизация, обособленная заявка,
     assert.equal((await request('/group', { ...group, senderId: STAFF }).then(res => res.json())).allowed, false);
     assert.equal((await request('/requests', payload)).status, 403);
     assert.equal((await request('/group', group).then(res => res.json())).allowed, true);
-    assert.equal((await request('/group', { ...group, chatId: '-556' }).then(res => res.json())).allowed, false);
+    assert.deepEqual(await request('/group', { ...group, chatId: '-556' }).then(res => res.json()),{allowed:true,primary:false});
+    assert.equal((await request('/status').then(res=>res.json())).connected,2);
     assert.equal((await request('/requests', { ...payload, senderId: '333' })).status, 403);
     assert.equal((await request('/requests', { ...payload, order: { ...payload.order, price: '1' } })).status, 400);
     const simultaneous = await Promise.all([request('/requests', payload), request('/requests', payload)]);
@@ -52,6 +53,8 @@ test('PostgreSQL: авторизация, обособленная заявка,
     assert.equal((await request('/group', group).then(res => res.json())).allowed, false);
     assert.equal((await request('/requests', payload)).status, 403);
     assert.equal((await request('/status').then(res => res.json())).accepted, 1);
+    assert.equal((await request('/status').then(res => res.json())).connected, 1);
+    assert.equal((await request('/group-state',{chatId:'-556'}).then(res=>res.json())).active,true);
   } finally {
     await new Promise(resolve => server ? server.close(resolve) : resolve());
     await pool.end();

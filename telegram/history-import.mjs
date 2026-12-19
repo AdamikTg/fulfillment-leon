@@ -18,6 +18,7 @@ const amount = '(\\d{1,12}(?:[.,]\\d{1,6})?)\\s+([\\p{L}.]+)';
 const afterName = new RegExp('^(.{1,120}?)\\s*[—–:=]\\s*'+amount+'[.!]?$', 'u');
 const afterAmount = new RegExp('^'+amount+'\\s+(?:товара\\s+|с товаром\\s+)?(.{1,120})$', 'iu');
 const ambiguous = /(?:^|[\s,;])(?:завтра|планируем|план|планируется|будем|если|возможно|ожидаем|не|необходимо|хотим)(?=$|[\s,;.!?])/iu;
+export const historyChatId = /^-?[1-9]\d{0,14}$/;
 const whole = value => /^[1-9]\d{0,14}$/.test(String(value ?? ''));
 const entityText = value => typeof value === 'string' ? value : Array.isArray(value) ?
   value.map(item=>typeof item==='string'?item:typeof item?.text==='string'?item.text:'').join('') : '';

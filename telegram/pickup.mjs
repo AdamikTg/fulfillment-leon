@@ -13,7 +13,7 @@ function stageMessage(step, quantity, unit) {
       (data.reason ? '\nПричина: ' + data.reason : '');
   }
   if (step.stage === 3) return 'Отметили работы: ' + data.work;
-  return 'Отгрузили: ' + data.destination + (data.tracking ? '\nТрек-номер: ' + data.tracking : '');
+  return 'Отгрузили: ' + data.destination + (data.loadedQuantity ? '\nЗагрузили: ' + compactQty(data.loadedQuantity) + ' ' + unit : '') + (data.tracking ? '\nТрек-номер: ' + data.tracking : '');
 }
 const stageOf = draft => !draft.address ? 'address' : !draft.phone ? 'phone' : !draft.file_name ? 'file' : 'review';
 

@@ -57,6 +57,16 @@ CREATE TABLE IF NOT EXISTS telegram_group (
 
 INSERT INTO telegram_group (singleton) VALUES (TRUE) ON CONFLICT DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS telegram_connected_groups (
+  chat_id BIGINT PRIMARY KEY CHECK (chat_id < 0),
+  title TEXT NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT true,
+  event_at BIGINT NOT NULL DEFAULT 0
+);
+INSERT INTO telegram_connected_groups (chat_id,title)
+  SELECT chat_id,COALESCE(title,'') FROM telegram_group WHERE singleton AND chat_id IS NOT NULL
+  ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS telegram_requests (
   chat_id BIGINT NOT NULL CHECK (chat_id < 0),
   message_id BIGINT NOT NULL CHECK (message_id > 0),

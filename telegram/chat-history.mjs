@@ -18,6 +18,22 @@ export function createChatHistory({telegram,site,download}) {
     const link=await telegram('getBusinessConnection',{business_connection_id:id}).catch(()=>null);
     return link?.is_enabled===true && String(link.user?.id)===OWNER;
   };
+  const groupChat=chat=>['group','supergroup'].includes(chat?.type);
+  const confirmLoad=chat=>chat.startsWith('-') ? 'Привязать группу к клиенту? Журнал будет сохранять новые сообщения о товаре. По /zabor участники группы смогут узнать этапы и количество по его заявкам.' : '📥 Загрузить поставки и историю в «Забор товара»?';
+  const canAccess=record=>String(record.chat_id).startsWith('-') ?
+    record.connection_id==='group:'+record.chat_id : business(record.connection_id);
+  async function observeGroup(msg) {
+    if (!groupChat(msg?.chat) || !msg.from || msg.from.is_bot || msg.sender_chat || msg.forward_origin) return;
+    const chat=String(msg.chat.id);
+    const link=msg.chat.username ? 'https://t.me/'+msg.chat.username+'/'+msg.message_id :
+      chat.startsWith('-100') ? 'https://t.me/c/'+chat.slice(4)+'/'+msg.message_id : null;
+    const result=historyMessage({id:msg.message_id,text:msg.text||msg.caption,unix:msg.date,media:msg.document||msg.photo,link});
+    result.entries=result.entries.filter(entry=>!['opening','planned'].includes(entry.kind));
+    if (!result.entries.length) return;
+    const record=await api('/status',chat).catch(error=>{if(error.code===409)return null;throw error;});
+    if (record?.consent!=='ready' || !await canAccess(record)) return;
+    await saveEvidence(chat,record.connection_id,result);
+  }
   async function observe(msg) {
     const chat=String(msg.chat?.id);
     const connection=msg.business_connection_id;
@@ -56,7 +72,8 @@ export function createChatHistory({telegram,site,download}) {
   }
   async function filePrompt(chat) {
     const record=await api('/status',chat);
-    if (record.consent!=='ready'||!await business(record.connection_id)) return send('Доступ к этому чату отключён.');
+    if (chat.startsWith('-')) return send('Новые сообщения появятся после подключения группы. Старую переписку этот режим не загружает.',ownerMenu);
+    if (record.consent!=='ready'||!await canAccess(record)) return send('Доступ к этому чату отключён.');
     const sent=await send('📥 В Telegram Desktop откройте только чат с '+record.label+
       ', выберите «Экспорт истории чата» и формат JSON. Отключите файлы и медиа, если они не нужны. Ответьте на это сообщение файлом result.json. Размер до 12 МБ.',null,true);
     reply={chat,kind:'file',message:sent?.message_id,expires:Date.now()+1_800_000};
@@ -78,7 +95,7 @@ export function createChatHistory({telegram,site,download}) {
       [[key('🔗 Привязать запись '+(i+1),'bind:'+chat+':'+item.id+':'+item.position)]]);
     const links=[...bind,...(page>0?[[key('⬅️ Предыдущая','report:'+chat+':'+(page-1))]]:[]),
       ...(page<pages.length-1?[[key('➡️ Следующие записи','report:'+chat+':'+(page+1))]]:[]),
-      [key('📥 Загрузить JSON','file:'+chat)],...ownerMenu];
+      ...(chat.startsWith('-')?[]:[[key('📥 Загрузить JSON','file:'+chat)]]),...ownerMenu];
     if (!page) await send((name+'\n\n'+result.summary).slice(0,3900),pages.length?undefined:links);
     if (pages.length) await send((page+1)+'/'+pages.length+'\n\n'+(pages[page]||[]).map((line,i)=>
       (i+1)+'. '+line+(items[i].linked?'\nИз переписки · заявка №'+items[i].linked:'\nЧерновик')).join('\n\n'),links);
@@ -86,15 +103,15 @@ export function createChatHistory({telegram,site,download}) {
   async function action(kind,chat,extra,index,number) {
     if (kind==='menu') {
       const {chats}=await api('/list',OWNER);
-      return send('📥 Импорт истории\n'+(chats.length?'Выберите чат.':'Подключите в «Автоматизациях» Telegram только выбранный чат.'),
+      return send('📥 Импорт истории\n'+(chats.length?'Выберите чат.':'Подключите личный чат в «Автоматизациях» или добавьте бота в клиентскую группу с аккаунта владельца.'),
         chats.map(c=>[key(c.label.slice(0,46),'chat:'+c.chat_id)]));
     }
     const record=await api('/status',chat);
-    if (!await business(record.connection_id)) return send('Доступ к этому чату отключён.');
+    if (!await canAccess(record)) return send('Доступ к этому чату отключён.');
     if (kind==='chat') {
       if (record.consent==='asked') return send('👤 Это ваш клиент? '+record.label,confirm('client',chat));
       if (record.consent==='select') return candidates(chat);
-      if (record.consent==='verify') return send('📥 Загрузить поставки и историю в «Забор товара»?',confirm('load',chat));
+      if (record.consent==='verify') return send(confirmLoad(chat),confirm('load',chat));
       if (record.consent==='ready') return report(chat);
     }
     if (kind==='clienty'||kind==='clientn') {
@@ -105,7 +122,7 @@ export function createChatHistory({telegram,site,download}) {
     }
     if (kind==='pick') {
       const client=await api('/select',chat,{clientId:extra});
-      return send('📥 Загрузить поставки и историю в «Забор товара»?\n'+client.name,confirm('load',chat));
+      return send(confirmLoad(chat)+'\n'+client.name,confirm('load',chat));
     }
     if (kind==='search') {
       const sent=await send('🔎 Ответьте точным названием или ИНН клиента.',null,true);
@@ -113,12 +130,17 @@ export function createChatHistory({telegram,site,download}) {
       return;
     }
     if (kind==='loady'||kind==='loadn') {
+      if (record.consent!=='verify') return send('Подтверждение уже обработано.',ownerMenu);
+      if (kind==='loady' && chat.startsWith('-')) {
+        await telegram('sendMessage',{chat_id:chat,text:'Бот подключён к истории поставок. Новые сообщения о движении товара могут сохраняться в карточке клиента. Обычная переписка не сохраняется.'});
+      }
       await api('/answer',chat,{step:'verify',accept:kind==='loady'});
       const sample=examples.get(chat);
       examples.delete(chat);
       if (kind==='loady') {
         if (sample) await saveEvidence(chat,record.connection_id,sample);
         if (sample) await report(chat);
+        if (chat.startsWith('-')) return send('Группа подключена. Новые записи появятся в истории клиента. Старые сообщения не загружаются.',ownerMenu);
         return filePrompt(chat);
       }
       return send('Импорт отменён. Переписка не сохранена.');
@@ -146,7 +168,7 @@ export function createChatHistory({telegram,site,download}) {
       return send('Прикрепите JSON выбранного чата размером до 12 МБ.');
     }
     const record=await api('/status',current.chat);
-    if (record.consent!=='ready'||!await business(record.connection_id)) return send('Импорт этого чата недоступен.');
+    if (current.chat.startsWith('-')||record.consent!=='ready'||!await canAccess(record)) return send('Импорт этого чата недоступен.');
     let parsed;
     try {
       const raw=Buffer.from(await download(message.document.file_id,historyFileBytes),'base64');
@@ -164,10 +186,14 @@ export function createChatHistory({telegram,site,download}) {
     await report(current.chat);
   }
 
-  return async function handle(update) {
+  async function handle(update) {
     if (update.business_connection) return true;
     if (update.business_message) {
       await observe(update.business_message).catch(()=>{console.error('Не удалось обработать событие подключённого чата.');});
+      return true;
+    }
+    if (groupChat(update.message?.chat) && !update.message?.text?.startsWith('/')) {
+      await observeGroup(update.message).catch(()=>console.error('Не удалось обработать запись клиентской группы.'));
       return true;
     }
     const query=update.callback_query;
@@ -187,12 +213,24 @@ export function createChatHistory({telegram,site,download}) {
       else if (current.kind==='file') await importFile(message,current);
       else if (current.kind==='number' && message.text) {
         const record=await api('/status',current.chat);
-        if (!await business(record.connection_id)) return true;
+        if (!await canAccess(record)) return true;
         await api('/link-record',current.chat,{message:current.record,position:current.position,number:message.text.trim().replace(/^№\s*/,'')});
         reply=undefined;
         await report(current.chat);
       } else if (message.text) await candidates(current.chat,message.text.trim());
     } catch { await send('Действие недоступно или подтверждение устарело. Откройте «Подключённые чаты».',ownerMenu); }
     return true;
+  }
+  handle.registerGroup=async group=>{
+    const chat=String(group.id);
+    const label=(group.title||('Группа '+chat)).replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,160);
+    const status=await api('/register-group',chat,{label}).catch(error=>{if(error.code===409)return null;throw error;});
+    if (!status || status.consent==='no') return false;
+    if (status.prompt) await send('👥 Это группа вашего клиента? '+label+
+      '\nЕсли да, выберите карточку и отдельно подтвердите сбор новых сообщений о товаре.',confirm('client',chat)).catch(error=>{
+        if(![400,403].includes(error.code))throw error;
+      });
+    return true;
   };
+  return handle;
 }

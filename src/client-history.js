@@ -40,8 +40,8 @@ export async function clientHistory(db,clientId,page=0) {
       SELECT p.number,p.collected,1,'system',p.quantity::text,p.unit,p.collected_comment,NULL,p.id::text
       FROM pickups p WHERE p.client_id=$1 AND p.collected IS NOT NULL
       UNION ALL
-      SELECT p.number,s.confirmed,s.stage,'system',s.data->>'quantity',
-        CASE WHEN s.stage=2 THEN p.unit END,
+      SELECT p.number,s.confirmed,s.stage,'system',CASE WHEN s.stage=4 THEN s.data->>'loadedQuantity' ELSE s.data->>'quantity' END,
+        CASE WHEN s.stage IN (2,4) THEN p.unit END,
         concat_ws(' · ',nullif(s.data->>'comment',''),nullif(s.data->>'reason',''),nullif(s.data->>'work',''),
           nullif(s.data->>'destination',''),CASE WHEN nullif(s.data->>'tracking','') IS NOT NULL THEN 'Трек: '||(s.data->>'tracking') END),
         NULL,p.id::text

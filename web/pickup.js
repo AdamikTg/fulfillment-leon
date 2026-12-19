@@ -208,7 +208,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       const data = step.data;
       const summary = step.stage === 2 ? pickupQuantity(data.quantity) + ' из ' + pickupQuantity(item.quantity) +
         ' (' + item.unit + ')' + (data.reason ? '. Причина: ' + data.reason : '') :
-        step.stage === 3 ? data.work : data.destination + (data.tracking ? ' · Трек-номер: ' + data.tracking : '');
+        step.stage === 3 ? data.work : data.destination + (data.loadedQuantity ? ' · Загрузили: ' + pickupQuantity(data.loadedQuantity) + ' ' + item.unit : '') + (data.tracking ? ' · Трек-номер: ' + data.tracking : '');
       rows.push({...step,summary});
     }
     return rows;
@@ -228,7 +228,8 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         field('quantity','Фактически поступило','',{required:true,max:19}) +
         '<p id="pickup-difference" hidden></p><div id="pickup-reason" hidden>' + field('reason','Причина расхождения (необязательно)','',{max:350}) + '</div>',
       () => field('work','Что сделали','',{required:true,max:350,placeholder:'Например, упаковали и промаркировали'}),
-      () => field('destination','Куда отправили','',{required:true,max:350}) + field('tracking','Трек-номер (необязательно)','',{max:120}),
+      () => field('destination','Куда отправили','',{required:true,max:350}) + field('tracking','Трек-номер (необязательно)','',{max:120}) +
+        field('loadedQuantity','Сколько загрузили ('+item.unit+', необязательно)','',{max:19}),
     ];
     const price = item.price == null ? 'Цена не выставлена.' : 'Цена: ' + rubles.format(item.price);
     const priceControls = item.canSetPrice ? '<div class="form-actions">' +

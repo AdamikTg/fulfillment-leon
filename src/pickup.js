@@ -1,3 +1,4 @@
+import { historyChatId } from '../telegram/history-import.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Router, json } from 'express';
 import { authenticate, sessionKey } from './auth.js';
@@ -139,7 +140,7 @@ export function mountPickupSite(app, getDatabase) {
   router.post('/review',async (req,res)=>{
     if (!req.canManagePickup) return fail(res,403,'Проверка записей доступна руководству.');
     const {chat,message,position,number}=req.body ?? {};
-    if (![chat,message,number].every(id=>valid(id,idPattern))||!Number.isInteger(position)||position<0||position>11) {
+    if (!valid(chat,historyChatId)||![message,number].every(id=>valid(id,idPattern))||!Number.isInteger(position)||position<0||position>11) {
       return fail(res,400,'Выберите заявку.');
     }
     if (!await linkHistory(req.pickupDb,{chat,message,position,number})) {
@@ -207,7 +208,7 @@ export async function collectPickup(req, res) {
 
 export async function advancePickup(req, res) {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
-    const { stage, quantity, reason, work, destination, tracking, comment } = req.body ?? {};
+    const { stage, quantity, reason, work, destination, tracking, loadedQuantity, comment } = req.body ?? {};
     let data;
     if (stage === 2) {
       data = { quantity: pickupAmount(quantity,true), reason: plain(reason,350) };
@@ -219,6 +220,10 @@ export async function advancePickup(req, res) {
     } else if (stage === 4) {
       data = { destination: plain(destination,350), tracking: plain(tracking,120) };
       if (!data.destination || (tracking && !data.tracking)) return fail(res, 422, 'Проверьте место отгрузки и трек-номер.');
+      if (loadedQuantity!==undefined && loadedQuantity!=='') {
+        data.loadedQuantity=pickupAmount(loadedQuantity);
+        if (!data.loadedQuantity) return fail(res,422,'Введите количество загруженного товара больше нуля.');
+      }
     } else return fail(res, 422, 'Неверный этап.');
 
     const note=plain(comment,350);

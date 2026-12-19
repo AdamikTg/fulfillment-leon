@@ -42,6 +42,7 @@ test('группа, роли, подтверждение после записи
     async site(path, body) {
       calls.push([path, body]);
       if (path === '/status') return { chat_id: state, revision: 1, accepted: saved.size };
+      if (path === '/group-state') return {active:state===body.chatId};
       if (path === '/group') {
         if (!state && body.senderId === OWNER) state = body.chatId;
         return { allowed: state === body.chatId };

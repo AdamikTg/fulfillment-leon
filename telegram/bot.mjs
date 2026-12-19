@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
+import { pickupQuantity, pickupStatuses } from './pickup-fields.mjs';
 import { HELP, MAX_COMMAND, OWNER, STAFF, parseCommand, parseOrder } from './command.mjs';
 
 const isGroup = chat => chat && ['group', 'supergroup'].includes(chat.type);
-const isMember = member => ['member', 'administrator', 'creator'].includes(member.status) ||
-  (member.status === 'restricted' && member.is_member);
+const isMember = member => ['member', 'administrator', 'creator'].includes(member?.status) ||
+  (member?.status === 'restricted' && member.is_member);
 const isOwnerChat = (chat, from) => chat?.type === 'private' &&
   String(chat.id) === OWNER && String(from?.id) === OWNER;
 
@@ -26,11 +27,31 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
     greeting + '\n\nЕсли нужна инструкция, нажмите кнопку ниже.',
   [[button('📖 Инструкция', 'instructions')]]);
 
+  const groupState = chatId => site('/group-state',{chatId:String(chatId)});
+  async function zabor(chatId,args) {
+    const number=args.replace(/^№\s*/u,'');
+    if (args && !/^[1-9]\d{0,14}$/.test(number)) return send(chatId,'Введите /zabor или /zabor 123.');
+    const result=await site('/group-pickups',{chatId:String(chatId),number:number||null}).catch(()=>null);
+    if (!result) return send(chatId,'Не удалось получить статус. Попробуйте позже.');
+    if (!result.linked) return send(chatId,'Статус недоступен. Попросите владельца привязать эту группу к клиенту.');
+    if (!result.orders.length) return send(chatId,number?'Заявка не найдена в этой группе.':'Заявок пока нет.');
+    const unit=(amount,row)=>pickupQuantity(amount)+(row.unit?' '+row.unit:'');
+    const text=result.orders.map(row=>[
+      '№'+row.number+' · '+pickupStatuses[row.stage],
+      row.quantity!=null?'Забрали: '+unit(row.quantity,row):null,
+      row.received!=null?'Приняли: '+unit(row.received,row):null,
+      row.stage===4?'Загрузили: '+(row.loaded!=null?unit(row.loaded,row):'количество не указано'):null,
+    ].filter(Boolean).join('\n')).join('\n\n');
+    return send(chatId,text);
+  }
+
   async function admin(chat) {
     const state = await site('/status').catch(() => null);
     await send(chat, [
       '⚙️ Управление ботом',
-      state ? 'Группа: ' + (state.chat_id ? (state.title || 'Без названия') + ' (' + state.chat_id + ')' : 'не привязана') :
+      state ? 'Подключено групп: '+(state.connected ?? (state.chat_id?1:0)) : 'Количество групп недоступно.',
+      ...(state?.groups||[]).map(group=>'• '+(group.title||group.chat_id).slice(0,100)),
+      state ? 'Основная группа: ' + (state.chat_id ? (state.title || 'Без названия') + ' (' + state.chat_id + ')' : 'не привязана') :
         'Группа: статус недоступен.',
       'Принято сегодня: ' + (state?.accepted ?? 'нет связи с сайтом'),
       'Ошибок сегодня: ' + await stats.read(),
@@ -39,7 +60,7 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
       ...(operator?[[button('🧰 Рабочая админка','work:menu')],
         [button('🔐 Доступ к владельцу','work:grant'),button('Отозвать доступ','work:revoke')]]:[]),
       ...(history?[[button('📥 Подключённые чаты','hist:menu:'+OWNER)]]:[]),
-      ...(state?.chat_id ? [[button('Сбросить привязку', 'reset')]] : []),
+      ...(state?.chat_id ? [[button('Отключить основную группу', 'reset')]] : []),
     ]);
   }
 
@@ -48,9 +69,9 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
     if (data === 'instructions') {
       const chat = message?.chat;
       if (isGroup(chat)) {
-        const state = await site('/status').catch(() => null);
+        const state = await groupState(chat.id).catch(() => null);
         if (!state) return answer(id, 'Связь с сайтом недоступна. Попробуйте позже.');
-        if (state.chat_id !== String(chat.id)) return answer(id, 'Инструкция доступна в рабочей группе или в личном чате с ботом.');
+        if (!state.active) return answer(id, 'Инструкция доступна в подключённой группе или в личном чате с ботом.');
       } else if (chat?.type !== 'private' || chat.id !== from?.id) {
         return answer(id);
       }
@@ -109,17 +130,24 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
     if (pickup && await pickup.handle(update)) return;
     if (update.callback_query) return callback(update.callback_query);
     const membership = update.my_chat_member;
-    if (isGroup(membership?.chat) && isMember(membership.new_chat_member)) {
-      const { chat, from, date, old_chat_member } = membership;
+    if (isGroup(membership?.chat)) {
+      const { chat, from, date, old_chat_member, new_chat_member } = membership;
+      if (!isMember(new_chat_member)) {
+        if (isMember(old_chat_member)) await site('/group-left',{chatId:String(chat.id),date});
+        return;
+      }
       if (isMember(old_chat_member)) {
-        const state = await site('/status');
-        if (state.chat_id !== String(chat.id)) await leave(chat.id);
+        if (!(await groupState(chat.id)).active) await leave(chat.id);
         return;
       }
       const result = await site('/group', {
         chatId: String(chat.id), title: chat.title || '', senderId: String(from.id), date,
       });
       if (!result.allowed) return leave(chat.id);
+      if (result.primary===false && history?.registerGroup) {
+        await history.registerGroup(chat);
+        return;
+      }
       return welcome(chat.id, true);
     }
 
@@ -137,7 +165,7 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
       if (command.name === 'start') return operator ? send(chat.id,
         'Фулфилмент. Сотрудники могут обновлять статусы заявок здесь.',
         [[button('Я сотрудник','work:login')],[button('📖 Инструкция','instructions')]]) : welcome(chat.id);
-      return send(chat.id, command.name === 'help' ? HELP : 'Команда /schet работает в рабочей группе. Инструкция доступна по /help.');
+      return send(chat.id, command.name === 'help' ? HELP : command.name.startsWith('zabor') ? 'Введите /zabor в группе, привязанной к клиенту.' : 'Команда /schet работает в подключённой группе. Инструкция доступна по /help.');
     }
     if (!isGroup(chat)) return;
     const senderId = String(from?.id);
@@ -148,12 +176,18 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
       return send(chat.id, 'Сайт не подтвердил сохранение заявки. Нажмите «Повторить отправку».',
         [[button('Повторить отправку', 'retry')]], message.message_id);
     }
-    const state = await site('/status').catch(() => null);
+    const state = await groupState(chat.id).catch(() => null);
     if (!state) {
       if (command.name === 'schet') return retry();
       return send(chat.id, 'Связь с сайтом недоступна. Повторите команду позже.');
     }
-    if (state.chat_id !== chatId) return leave(chat.id);
+    if (!state.active) return;
+    if (command.name==='zabor') return zabor(chat.id,command.args);
+    if (command.name==='zabor_setup') {
+      if (senderId!==OWNER) return;
+      if (!history?.registerGroup || !await history.registerGroup(chat)) return send(chat.id,'Привязка недоступна. Проверьте раздел «Подключённые чаты» в /admin.');
+      return send(chat.id,'Откройте «Подключённые чаты» в личном чате с ботом через /admin.');
+    }
     if (command.name === 'start') return welcome(chat.id);
     if (command.name === 'help') return send(chat.id, HELP);
     const parsed = message.text.length <= MAX_COMMAND ? parseOrder(command.args) : { error: 'Сократите текст заявки до 4096 символов.' };

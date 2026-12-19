@@ -8,7 +8,7 @@ const prompts=[
   'Ответьте количеством и единицей. Комментарий можно добавить через «;». Пример: 20 коробок; пересчитали на месте.',
   'Ответьте количеством в той же единице, что при заборе. Комментарий можно добавить через «;». Пример: 18; Две коробки не поступили.',
   'Ответьте, какие работы выполнили. При необходимости добавьте комментарий через «;».',
-  'Ответьте, куда отправили товар. Формат: адрес; трек-номер; комментарий. Если трека нет, оставьте поле пустым.',
+  'Ответьте, куда отправили товар. Формат: адрес; трек-номер; количество: 18; комментарий. Трек-номер, количество и комментарий необязательны. Если трека нет, оставьте поле пустым.',
 ];
 const key=(text,action)=>({text,callback_data:'work:'+action});
 const rootKeys=access=>[[key('🔄 Обновить статус','update'),key('📋 Заявки','orders')],
@@ -101,9 +101,10 @@ export function createOperator({telegram,site,username}) {
     const {order}=state, stage=order.stage+1;
     const [main,...extra]=text.split(';').map(part=>part.trim());
     const amount=/^(\d+(?:[.,]\d+)?)\s+(.+)$/u.exec(main);
+    const loaded=stage===4 ? /^количество\s*:\s*(.*)$/iu.exec(extra[1]||'') : null;
     const data=stage===1 ? {quantity:amount?.[1],unit:amount?.[2],comment:extra.join('; ')} :
       stage===2 ? {quantity:main,comment:extra.join('; ')} :
-      stage===3 ? {work:main,comment:extra.join('; ')} : {destination:main,tracking:extra[0]||'',comment:extra.slice(1).join('; ')};
+      stage===3 ? {work:main,comment:extra.join('; ')} : {destination:main,tracking:extra[0]||'',...(loaded?{loadedQuantity:loaded[1]||'0'}:{}),comment:extra.slice(loaded?2:1).join('; ')};
     try {
       await api('/'+order.id+(stage===1?'/collect':'/stage'),id,{...data,stage});
     } catch (error) {
