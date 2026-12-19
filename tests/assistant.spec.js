@@ -135,7 +135,8 @@ test('typing dots while in flight and accessible progressive reveal',async ({pag
   resolveRequest();
   await expect(dialog.locator('.assistant-typing')).toHaveCount(0);
   await expect(dialog.locator('.assistant-answer .assistant-sr-only')).toHaveText(message);
-  await expect(dialog.locator('.assistant-answer span[aria-hidden="true"]')).toHaveText(message);
+  await expect(dialog.locator('.assistant-answer span[aria-hidden="true"]')).toHaveCount(0);
+  await expect(dialog.locator('.assistant-answer p')).toHaveText(message);
 });
 
 test('full stock list has warm vector disclosure and expands without another request',async ({page})=>{

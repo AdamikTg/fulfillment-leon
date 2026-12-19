@@ -9,6 +9,7 @@ const recordLabels = {
   'stock-by-client':'Показал сводку по клиентам из каталога.',
   'client-numbers':'Показал внутренние номера клиентов.',
   pickup:'Показал записанный статус заявки на забор.',
+  recall:'Напомнил предыдущий вопрос из этого чата.',
 };
 
 export function recentAssistantTurns(turns) {

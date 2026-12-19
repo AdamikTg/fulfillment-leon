@@ -141,7 +141,8 @@ function historyText(value,length) {
   const limited=value.slice(0,length).replace(/[\u0000-\u0008\u000b-\u001f]/gu,' ').trim();
   if(/(?:пароль|токен|паспорт|снилс|телефон|адрес|инн|бик|счет банка)\s*[:=]/iu.test(limited))return '';
   return redactQuestion(limited)
-    .replace(/((?:клиент[а-я]*|заявк[а-я]*|номер|накладн[а-я]*)\s*(?:№|#)?\s*)\d+/giu,'$1[номер]');
+    .replace(/((?:клиент[а-я]*|заявк[а-я]*|номер|накладн[а-я]*)\s*(?:№|#|под\s+номером)?\s*)\d+/giu,'$1[номер]')
+    .replace(/\d+(?=(?:\s*[-–](?:го|му|й|ый|ому))?\s+(?:клиент|заявк)[а-я]*(?![а-я]))/giu,'[номер]');
 }
 export function normalizeAssistantHistory(value) {
   if(!Array.isArray(value))return [];
@@ -172,21 +173,23 @@ function recallFallback({many,questions}) {
   return 'Вот предыдущие вопросы в этом чате:\n'+questions.map(q=>'• '+q).join('\n');
 }
 async function answerRecall(ask,env,recall) {
-  if(!recall.questions.length)return json({kind:'note',message:recallFallback(recall)});
+  if(!recall.questions.length)return json({kind:'recall',message:recallFallback(recall)});
   // Give the model prior questions as facts, not the current recall request.
   // Never send warehouse results and use masked text for the prompt.
   const safeQuestions=recall.questions.map(q=>historyText(q,MAX_HISTORY_QUESTION)).filter(Boolean);
-  if(!safeQuestions.length)return json({kind:'note',message:recallFallback(recall)});
+  // Quote the owner's exact question locally when provider redaction changed it.
+  if(safeQuestions.length!==recall.questions.length || safeQuestions.some((q,i)=>q!==recall.questions[i]))
+    return json({kind:'recall',message:recallFallback(recall)});
   try {
     const system=GENERAL_SYSTEM+' Пользователь просит напомнить предыдущий вопрос, а не озвучить текущую просьбу. Данные previous — это настоящие предыдущие вопросы. Приведи их дословно и скажи своими словами, что это его предыдущие вопросы. Не добавляй выдуманные реплики. Не упоминай модель и поставщика.';
     const output=await ask({system,text:JSON.stringify({previous:safeQuestions}),maxTokens:recall.many?640:190},{enabled:true,key:env.CLODEX_API_KEY});
     const message=typeof output==='string'?output.trim():'';
     if(message && message.length<=2300 && !providerNames.test(message) && !outputCode.test(message) &&
         safeQuestions.every(q=>normalize(message).includes(normalize(q)))) {
-      return json({kind:'general',message:asFirstPerson(message)});
+      return json({kind:'recall',message:asFirstPerson(message)});
     }
   } catch { /* the actual history can still answer the question */ }
-  return json({kind:'note',message:recallFallback(recall)});
+  return json({kind:'recall',message:recallFallback(recall)});
 }
 async function answerSocial(ask,env,question,plan,recent) {
   try {
@@ -497,7 +500,7 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
   }
   if(plan.kind==='recall') {
     const recall=recallContext(body.question,body.history);
-    return available?answerRecall(ask,env,recall):json({kind:'note',message:recallFallback(recall)});
+    return available?answerRecall(ask,env,recall):json({kind:'recall',message:recallFallback(recall)});
   }
   if(plan.kind==='social') return available?answerSocial(ask,env,body.question,plan,recent):json({kind:'note',message:plan.message});
   if(plan.kind==='stock-by-client') return answerStockByClient(env,plan);

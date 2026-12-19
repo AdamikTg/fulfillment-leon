@@ -90,7 +90,7 @@ export function bindAssistant(root,api,escape) {
       return;
     }
     const p=document.createElement('p');
-    const full=appendText(p,'span',text);full.className='assistant-sr-only';
+    const full=appendText(p,'span',text);full.className='assistant-sr-only';full.style.userSelect='none';
     const visual=appendText(p,'span','');visual.setAttribute('aria-hidden','true');
     host.append(p);
     const glyphs=Array.from(text);
@@ -101,7 +101,11 @@ export function bindAssistant(root,api,escape) {
       const done=Math.min(1,(now-start)/duration);
       visual.textContent=done===1?text:glyphs.slice(0,Math.max(1,Math.ceil(done*glyphs.length))).join('');
       if(done<1 && panel.open) requestAnimationFrame(frame);
-      else visual.textContent=text;
+      else {
+        visual.remove();
+        full.classList.remove('assistant-sr-only');
+        full.style.removeProperty('user-select');
+      }
     }
     requestAnimationFrame(frame);
   }

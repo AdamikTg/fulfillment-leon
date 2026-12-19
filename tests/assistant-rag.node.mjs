@@ -284,6 +284,19 @@ test('the agent phrases a reminder and falls back to actual history rather than 
   assert.match((await run('Напомни последние 2 вопроса',[],{history})).body.message,/Где скачать/);
   assert.equal((await run('Напомни, что я спросил?',[],{history:[]})).body.message,'В этом чате пока нет предыдущих вопросов.');
 });
+test('previous request returns internal numbers only to this chat and does not send them to the model',async()=>{
+  for(const question of ['клиент 26 товары','товары у 26-го клиента','товары клиента под номером 26']) {
+    const reply=await run('какой был прошлый запрос?', 'клиент [номер] товары', {history:[{question,answer:'Товары.'}]});
+    assert.equal(reply.body.kind,'recall');
+    assert.equal(reply.body.message,'Ваш предыдущий вопрос: «'+question+'»');
+    assert.deepEqual(calls,[]);
+    const later=recentAssistantTurns([{question:'какой был прошлый запрос?',result:reply.body}]);
+    assert.doesNotMatch(later[0].answer,/26/);
+  }
+  const receipt=await run('какой был прошлый запрос?',[],{history:[{question:'Товары клиента 26, телефон +7 (999) 123-45-67',answer:'Ответ'}]});
+  assert.match(receipt.body.message,/клиента 26/);
+  assert.doesNotMatch(receipt.body.message,/999/);
+});
 test('ordinary replies are written by the model rather than fixed text',async()=>{
   const text='Привет! Что посмотрим сегодня?';
   const reply=await run('Привет',text);
