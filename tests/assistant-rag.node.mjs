@@ -213,6 +213,14 @@ test('known stock skips remote routing and still returns the complete expandable
   assert.equal(reply.body.total,7);
   assert.deepEqual(calls,[]);
 });
+test('positive balances come before unknown then zero across the preview and full list',async()=>{
+  const make=(name,stock)=>({name,extra:[['Номер клиента','26'],['Остаток, шт.',stock]]});
+  const products=[make('Нет 1','0'),make('Неизвестен',''),...Array.from({length:6},(_,i)=>make('Есть '+i,String(i+1))),make('Нет 2','0')];
+  const r=await run('Покажи товары клиента 26',[],{products});
+  assert.deepEqual(r.body.rows.map(x=>x.stock),['1','2','3','4','5']);
+  assert.deepEqual(r.body.remaining.map(x=>x.stock),['6',null,'0','0']);
+  assert.deepEqual(r.body.remaining.slice(-2).map(x=>x.name),['Нет 1','Нет 2']);
+});
 test('client counts answer directly with units and positions, keeping unknown stock distinct',async()=>{
   const products=[...sample,{name:'Ещё позиция',extra:[['Номер клиента','26']]}];
   for(const phrase of ['Сколько товаров у клиента 26?', 'Сколько у клиента под номером 26 ещё осталось товаров?', 'Сколько товаров у 26 клиента?']) {
@@ -266,6 +274,11 @@ test('the agent phrases a reminder and falls back to actual history rather than 
   assert.equal(recall.body.message,reply);
   assert.equal(calls.length,1);
   assert.deepEqual(JSON.parse(calls[0].msg.text).previous,[question]);
+  const exact=await run('какой был прошлый запрос?',reply,{history});
+  assert.equal(exact.body.message,reply);
+  const empty=await run('какой был прошлый запрос?',[],{history:[]});
+  assert.equal(empty.body.message,'В этом чате пока нет предыдущих вопросов.');
+
   const echo=await run('Напомни, что я спросил?','Вы спрашивали: «Напомни, что я спросил?»',{history});
   assert.equal(echo.body.message,'Ваш предыдущий вопрос: «'+question+'»');
   assert.match((await run('Напомни последние 2 вопроса',[],{history})).body.message,/Где скачать/);

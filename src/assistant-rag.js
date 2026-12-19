@@ -1,6 +1,6 @@
 import { MAX_ASSISTANT_HISTORY, MAX_HISTORY_QUESTION, MAX_HISTORY_ANSWER } from './assistant-history.js';
 import { knowledge } from './assistant-knowledge.js';
-import { normalizeProductName } from './catalog.js';
+import { normalizeProductName,stockAvailabilityRank } from './catalog.js';
 import { countAttempt, fail, json, sessionKey, setting } from './auth.js';
 import { requestHaiku } from './clodex-haiku.mjs';
 import { pickupQuantity, pickupStatuses } from '../telegram/pickup-fields.mjs';
@@ -153,7 +153,7 @@ export function normalizeAssistantHistory(value) {
     return [{question,answer}];
   });
 }
-const recallRequest=/(?:^(?:а\s+)?(?:(?:напомни|повтори|перечисли)[,\s]*)?(?:(?:что|о чем)\s+я\s+(?:только что\s+)?(?:спрашивал[а]?|спросил[а]?|просил[а]?|попросил[а]?|говорил[а]?)|какой\s+(?:был\s+)?(?:прошлый|предыдущий|последний)\s+вопрос|какой\s+вопрос\s+я\s+задал[а]?)|^(?:напомни|перечисли|покажи)\s+(?:мои\s+)?(?:все\s+|последние\s+\d+\s+|прошлые\s+|предыдущие\s+)?(?:вопрос(?:ы|а|ов)|запрос(?:ы|а|ов)|задач(?:и|а)?)(?:\s+в\s+(?:этом\s+)?чате)?[?.!]*$)/u;
+const recallRequest=/(?:^(?:а\s+)?(?:(?:напомни|повтори|перечисли)[,\s]*)?(?:(?:что|о чем)\s+я\s+(?:только что\s+)?(?:спрашивал[а]?|спросил[а]?|просил[а]?|попросил[а]?|говорил[а]?)|какой\s+(?:был\s+)?(?:мой\s+)?(?:прошлый|предыдущий|последний)\s+(?:вопрос|запрос)(?![а-я])|какой\s+(?:вопрос|запрос)\s+я\s+задал[а]?)|^(?:напомни|перечисли|покажи)\s+(?:мои\s+)?(?:все\s+|последние\s+\d+\s+|прошлые\s+|предыдущие\s+)?(?:вопрос(?:ы|а|ов)|запрос(?:ы|а|ов)|задач(?:и|а)?)(?:\s+в\s+(?:этом\s+)?чате)?[?.!]*$)/u;
 function recallContext(question,history) {
   const valid=(Array.isArray(history)?history:[]).slice(-MAX_ASSISTANT_HISTORY).flatMap(turn=>{
     const value=typeof turn?.question==='string'?turn.question.trim().slice(0,MAX_HISTORY_QUESTION):'';
@@ -335,6 +335,7 @@ export async function collectRecords(db,plan) {
       if(!plan.sku && !plan.product.every(similar)) continue;
       found.push({name:product.name,stock:/^\d{1,12}$/.test(amount)?amount:null,client});
     }
+    found.sort((a,b)=>stockAvailabilityRank(a.stock)-stockAvailabilityRank(b.stock));
     const offset=plan.offset??0;
     const rows=found.slice(offset,offset+lookupLimit);
     return {rows,remaining:found.slice(offset+lookupLimit),more:found.length>offset+lookupLimit,total:found.length,offset,

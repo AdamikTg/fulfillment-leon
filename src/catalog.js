@@ -40,3 +40,9 @@ export function sanitizeProduct(input) {
   }
   return product;
 }
+
+// Unknown balances are distinct from an explicitly empty stock.
+export function stockAvailabilityRank(value) {
+  if(!/^\d{1,12}$/u.test(value??'')) return 1;
+  return Number(value)===0?2:0;
+}

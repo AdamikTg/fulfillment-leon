@@ -1,6 +1,6 @@
 import { recentAssistantTurns } from '../src/assistant-history.js';
 import { stockFields } from './catalog-stock.js';
-import { normalizeProductName } from '../src/catalog.js';
+import { normalizeProductName,stockAvailabilityRank } from '../src/catalog.js';
 
 const aiIcon='<svg class="assistant-icon" aria-hidden="true" focusable="false" width="25" height="24" viewBox="0 0 25 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path stroke-width="1.55" d="M5.2 2.8h14.6a3.7 3.7 0 0 1 3.7 3.7v8a3.7 3.7 0 0 1-3.7 3.7h-9.2L5.5 22v-3.8h-.3a3.7 3.7 0 0 1-3.7-3.7v-8a3.7 3.7 0 0 1 3.7-3.7Z"/><path stroke-width="1.45" d="m7.4 13.9 2.8-6.5 2.8 6.5m-4.6-2.2h3.6m4.3-4.3v6.5"/></svg>';
 const closeIcon='<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m5 5 8 8m0-8-8 8"/></svg>';
@@ -21,7 +21,7 @@ export const assistantPanel=()=>'<dialog id="assistant-panel" class="assistant-p
   '<form id="assistant-chat" class="assistant-form"><label for="assistant-question">Ваш вопрос</label><div class="assistant-input-row">'+
   '<input id="assistant-question" class="input" placeholder="Например: как скачать счёт?" maxlength="300" autocomplete="off" required>'+
   '<button class="btn primary" type="submit" aria-label="Отправить вопрос">'+sendIcon+'</button></div>'+
-  '<p class="muted">Я учитываю до 20 последних вопросов с ответами. Не указывайте пароли и личные данные.</p></form>'+
+  '</form>'+
   '<form id="assistant-catalog" class="assistant-form" role="search" hidden><label for="assistant-query">Поиск по каталогу</label><div class="assistant-input-row">'+
   '<input id="assistant-query" class="input" placeholder="Название, артикул или № клиента" maxlength="160" autocomplete="off" required>'+
   '<button class="btn primary" type="submit" aria-label="Искать">'+searchIcon+'</button></div>'+
@@ -252,6 +252,7 @@ export function bindAssistant(root,api,escape) {
         const {client}=stockFields(item);
         return (client && match && clientCode(client)===clientCode(match[1])) || fold(item.name).includes(key) || fold(item.sku).includes(key);
       });
+      found.sort((a,b)=>stockAvailabilityRank(stockFields(a).stock)-stockAvailabilityRank(stockFields(b).stock));
       if(!found.length) {status.textContent='В каталоге ничего не найдено.';return;}
       status.textContent=found.length>12?'Показаны первые 12 из '+found.length+'. Уточните запрос.':'Найдено: '+found.length;
       results.innerHTML=found.slice(0,12).map(item=>{

@@ -9,7 +9,7 @@ test('approved SVG launcher, desktop panel, mobile sheet and read-only inventory
     if(url.pathname==='/api/catalog') catalogMethods.push(req.method());
   });
   await page.route('**/api/catalog',async route=>{
-    await route.fulfill({json:{products:[{name:'Тестовая коробка',sku:'BOX-01',extra:[['Номер клиента','07'],['Остаток, шт.','0']]},{name:'Стретч-плёнка',sku:'TEST-2',extra:[]}]}})
+    await route.fulfill({json:{products:[{name:'Тестовая коробка',sku:'BOX-01',extra:[['Номер клиента','07'],['Остаток, шт.','0']]},{name:'Стретч-плёнка',sku:'TEST-2',extra:[['Номер клиента','07']]},{name:'Тестовый пакет',sku:'TEST-3',extra:[['Номер клиента','07'],['Остаток, шт.','12']]}]}})
   });
   await page.goto('/');
   const launcher=page.getByRole('button',{name:'ИИ-ассистент',exact:true});
@@ -33,6 +33,7 @@ test('approved SVG launcher, desktop panel, mobile sheet and read-only inventory
   await expect(launcher.locator('span')).toBeVisible();
   await launcher.click();
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByText('Я учитываю до 20',{exact:false})).toHaveCount(0);
   const close=dialog.getByRole('button',{name:'Закрыть ассистента'});
   await expect(close).toBeFocused();
   await dialog.getByRole('button',{name:'Найти остаток товара'}).click();
@@ -43,6 +44,7 @@ test('approved SVG launcher, desktop panel, mobile sheet and read-only inventory
     await query.press('Enter');
     await expect(dialog.getByText('Тестовая коробка')).toBeVisible();
     await expect(dialog.getByText('Остаток: 0 шт.')).toBeVisible();
+    if(value==='№ 7') await expect(dialog.locator('.assistant-results li strong')).toHaveText(['Тестовый пакет','Стретч-плёнка','Тестовая коробка']);
   }
   await query.fill('неттакоготовара');
   await query.press('Enter');
