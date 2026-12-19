@@ -22,7 +22,8 @@ function validateParty(record,limits,org=false) {
   const errors = {};
   for(const [key,max] of Object.entries(limits)) if(record[key].length>max) errors[key]='Максимум '+max+' символов.';
   if(!record.name) errors.name='Введите наименование.';
-  if(!/^\d{10}(?:\d{2})?$/.test(record.inn) || (org && record.inn.length!==12)) errors.inn=org?'Введите 12 цифр ИНН.':'Введите 10 или 12 цифр ИНН.';
+  const internalOnly=!org && !record.inn && /^(?=[0-9]*[1-9])[0-9]{1,10}$/.test(record.code);
+  if(!internalOnly && (!/^\d{10}(?:\d{2})?$/.test(record.inn) || (org && record.inn.length!==12))) errors.inn=org?'Введите 12 цифр ИНН.':'Введите 10 или 12 цифр ИНН.';
   if(record.kpp && !/^\d{9}$/.test(record.kpp)) errors.kpp='Введите 9 цифр КПП.';
   if(org) {
     if(!record.bank) errors.bank='Введите название банка.';
@@ -80,6 +81,7 @@ async function documentInput(body, db, replay=false) {
   const validClientId=uuid.test(body.clientId || '');
   const client=validClientId && !replay ? await db.prepare('SELECT data FROM clients WHERE id = ?').bind(body.clientId).first('data') : null;
   if(!validClientId || (!client && !replay)) errors.clientId='Выберите клиента.';
+  if(client && !/^\d{10}(?:\d{2})?$/.test(JSON.parse(client).inn || '')) errors.clientId='Заполните ИНН в карточке клиента перед оформлением документа.';
   if(Object.keys(errors).length || Object.keys(rowErrors).length) {
     return {error:fail('Проверьте выделенные поля.',422,{fields:errors,rows:rowErrors})};
   }
