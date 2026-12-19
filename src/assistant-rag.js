@@ -84,6 +84,26 @@ export function parseSelection(text,sources,record) {
   } catch {return null;}
 }
 
+const intentRules=[
+  [/скача|распечат|печать|принтер|где\s.*pdf/u,'history','Как скачать или распечатать уже выпущенный счёт или акт?'],
+  [/накладн/u,'waybill','Где указать номер и дату накладной в счёте?'],
+  [/реквизит|расчетн.{0,6}счет|корреспондент/u,'requisites','Как заполнить реквизиты ИП на сайте?'],
+  [/(?:импорт|загруз).*(?:excel|xlsx|эксел|таблиц|каталог)|каталог.*(?:импорт|загруз)/u,'catalog-import','Как импортировать товары из Excel в каталог?'],
+  [/(?:встав|добав).*(?:позиц|строк)|(?:встав|скопир).*(?:таблиц|excel)/u,'product-lines','Как добавить позиции в документ, в том числе из таблицы?'],
+  [/\bschet\b|\bzabor\b|\bhelp\b|команд.*бот/u,'telegram','Какие команды доступны в подключённых Telegram-группах?'],
+  [/(?:сдела|созда|выстав|оформи).*(?:счет|акт)|как.*(?:счет|акт).*созда/u,'invoice','Как создать новый счёт или акт на сайте?'],
+  [/(?:добав|созда).*(?:клиент)|клиент.*(?:добав|созда)/u,'clients','Как добавить карточку клиента?'],
+  [/(?:ост[аи]т|налич|артикул).*(?:найти|смотр|провер)|(?:найти|посмотр|провер|узна).*(?:остат|налич|артикул)/u,'catalog','Как найти записанный остаток товара в каталоге?'],
+];
+function safeIntent(question,plan) {
+  if(plan.kind==='stock') return {question:'Какой текущий остаток у найденного товара? Выбери запись с результатом.'};
+  if(plan.kind==='pickup') return {question:'Какой последний записанный статус у найденной заявки на забор? Выбери запись с результатом.'};
+  const text=normalize(question);
+  const known=intentRules.find(([regex,id])=>regex.test(text) && plan.hits.some(({article})=>article.id===id));
+  if(known) return {preferred:known[1],question:known[2]};
+  return {question:'Подбери справку, которая точнее всего отвечает по совпавшим темам. Смотри список меток labels у каждого источника.'};
+}
+
 export async function answerAssistant(request,env,body,{ask=requestHaiku}={}) {
   if(typeof body.question!=='string' || !body.question.trim() || body.question.length>300) return fail('Введите вопрос до 300 символов.',422);
   const plan=planQuestion(body.question);
@@ -102,13 +122,15 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku}={}) {
     'По этому запросу в каталоге ничего не найдено. Уточните название, артикул или № клиента.':
     'Заявка с таким номером не найдена в разделе «Забор товара».'});
   const sources=plan.hits.map(({article,groups})=>({id:article.id,title:article.title,text:article.text,labels:groups}));
-  const context={kind:plan.kind,sources,...(records?{record:{id:'record',rows:records.model}}:{})};
+  const intent=safeIntent(body.question,plan);
+  const context={kind:plan.kind,question:intent.question,sources,...(records?{record:{id:'record',rows:records.model}}:{})};
   // The provider receives only server-built retrieval context, never the raw
   // question, customer identifiers, invoices, Telegram messages or contacts.
   try {
     const output=await ask({system:SYSTEM,text:JSON.stringify(context),maxTokens:128},{enabled:true,key:env.CLODEX_API_KEY});
-    const selected=parseSelection(output,sources,Boolean(records));
+    let selected=parseSelection(output,sources,Boolean(records));
     if(!selected || (records && !selected.includes('record'))) return fail(busy,503);
+    if(!records && intent.preferred && !selected.includes(intent.preferred)) selected=[intent.preferred,...selected].slice(0,2);
     if(!selected.length) return json({kind:'note',message:noSource});
     const articles=selected.filter(id=>id!=='record').map(id=>{
       const {title,href,text}=knowledge.find(article=>article.id===id);
