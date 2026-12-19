@@ -60,7 +60,7 @@ test('PostgreSQL: две клиентские группы, согласие в�
     assert.equal((await site('/status')).connected,3);
     await bot.handle({message:{chat:{id:Number(OWNER),type:'private'},from:{id:Number(OWNER)},text:'/admin'}});
     assert.match(calls.at(-1)[1].text,/Подключено групп: 3/);
-    assert.deepEqual(calls.filter(([op])=>op==='leaveChat').map(([,b])=>b.chat_id),[unknown]);
+    assert.deepEqual(calls.filter(([op])=>op==='leaveChat').map(([,b])=>b.chat_id),[]);
     assert.equal(calls.filter(([op,b])=>op==='sendMessage' && b.chat_id<0).length,0);
     assert.equal(calls.filter(([,b])=>b.text?.includes('Это группа вашего клиента?')).length,0);
     await click('hist:menu:'+OWNER);
@@ -113,7 +113,7 @@ test('PostgreSQL: две клиентские группы, согласие в�
     assert.deepEqual(a.entries.filter(x=>x.evidence).map(x=>[x.evidence.kind,x.quantity]),[['pickup','3']]);
     assert.deepEqual(b.entries.filter(x=>x.evidence).map(x=>[x.evidence.kind,x.quantity]),[['receipt','9']]);
     assert.deepEqual((await pool.query('SELECT chat_id FROM telegram_requests')).rows.sort((a,b)=>a.chat_id.localeCompare(b.chat_id)),[{chat_id:String(groupA)},{chat_id:String(work)}].sort((a,b)=>a.chat_id.localeCompare(b.chat_id)));
-    assert.equal(calls.filter(([op])=>op==='leaveChat').length,1);
+    assert.equal(calls.filter(([op])=>op==='leaveChat').length,0);
   }finally{
     await new Promise(resolve=>server?server.close(resolve):resolve());
     await pool.end();

@@ -135,14 +135,12 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
         if (isMember(old_chat_member)) await site('/group-left',{chatId:String(chat.id),date});
         return;
       }
-      if (isMember(old_chat_member)) {
-        if (!(await groupState(chat.id)).active) await leave(chat.id);
-        return;
-      }
+      // Permission changes do not activate unapproved groups or remove the bot.
+      if (isMember(old_chat_member)) return;
       const result = await site('/group', {
         chatId: String(chat.id), title: chat.title || '', senderId: String(from.id), date,
-      });
-      if (!result.allowed) return leave(chat.id);
+      }).catch(() => null);
+      if (!result?.allowed || result.pending) return;
       if (result.primary===false && history?.registerGroup) {
         await history.registerGroup(chat,{notify:false});
       }
@@ -179,13 +177,19 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
       if (command.name === 'schet') return retry();
       return send(chat.id, 'Связь с сайтом недоступна. Повторите команду позже.');
     }
-    if (!state.active) return;
-    if (command.name==='zabor') return zabor(chat.id,command.args);
-    if (command.name==='zabor_setup') {
-      if (senderId!==OWNER) return;
+    if (command.name==='zabor_setup' && senderId===OWNER) {
+      if (!state.active) {
+        const accepted=Number.isSafeInteger(message.date)?await site('/group',{
+          chatId,title:chat.title||'',senderId,date:message.date,
+        }).catch(()=>null):null;
+        if(!accepted?.allowed||accepted.pending)return;
+      }
       if (!history?.registerGroup || !await history.registerGroup(chat)) return send(chat.id,'Привязка недоступна. Проверьте раздел «Подключённые чаты» в /admin.');
       return send(chat.id,'Откройте «Подключённые чаты» в личном чате с ботом через /admin.');
     }
+    if (!state.active) return;
+    if (command.name==='zabor_setup') return;
+    if (command.name==='zabor') return zabor(chat.id,command.args);
     if (command.name === 'start') return welcome(chat.id);
     if (command.name === 'help') return send(chat.id, HELP);
     const parsed = message.text.length <= MAX_COMMAND ? parseOrder(command.args) : { error: 'Сократите текст заявки до 4096 символов.' };

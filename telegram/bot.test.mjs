@@ -62,13 +62,13 @@ test('группа, роли, подтверждение после записи
   });
   await bot.handle(join(-101, STAFF));
   assert.equal(state, null);
-  assert.deepEqual(calls.at(-1), ['leaveChat', { chat_id: -101 }]);
+  assert.equal(calls.at(-1)[0], '/group');
   const beforeJoin=calls.length;
   await bot.handle(join(-102, OWNER));
   assert.deepEqual(calls.slice(beforeJoin).map(([method])=>method),['/group']);
   await bot.handle(join(-103, OWNER));
   assert.equal(state, '-102');
-  assert.deepEqual(calls.at(-1), ['leaveChat', { chat_id: -103 }]);
+  assert.equal(calls.at(-1)[0], '/group');
   await bot.handle(message(chat(STAFF), STAFF, '/admin'));
   assert.match(calls.at(-1)[1].text, /только владельцу/);
   await bot.handle(click(STAFF, 'reset'));
@@ -124,4 +124,31 @@ test('заблокированный личный чат не блокирует
   });
   await bot.handle({ message: { chat: { type: 'private', id: 123 }, text: '/help', from: { id: 123 } } });
   await bot.handle({ callback_query: { message: { chat: { type: 'private', id: 123 } }, from: { id: 123 }, id: 'expired', data: 'reset' } });
+});
+
+test('non-owner can invite quietly; only the owner can initiate connection from the group',async()=>{
+  const calls=[], messages=[];let active=false;let registrations=0;
+  const chat={type:'supergroup',id:-8822,title:'Учебная группа'};
+  const msg=(from,text,date=1800)=>({message:{chat,from:{id:Number(from)},text,date,message_id:7}});
+  const history=async()=>false;history.registerGroup=async()=>{registrations++;return true;};
+  const bot=createBot({username:'testbot',history,telegram:async(method,body)=>messages.push([method,body]),
+    site:async(path,body)=>{
+      calls.push([path,body]);
+      if(path==='/group-state')return {active};
+      if(path==='/group'){if(body.senderId===OWNER)active=true;return {allowed:true,primary:false,pending:!active};}
+      if(path==='/group-pickups')return {linked:false};
+      throw Error('Unexpected request');
+    }});
+  await bot.handle({my_chat_member:{chat,from:{id:123},date:1799,old_chat_member:{status:'left'},new_chat_member:{status:'member'}}});
+  await bot.handle({my_chat_member:{chat,from:{id:123},date:1800,old_chat_member:{status:'member'},new_chat_member:{status:'administrator'}}});
+  await bot.handle(msg(STAFF,'/zabor'));
+  await bot.handle(msg(STAFF,'/zabor_setup'));
+  assert.equal(registrations,0);
+  assert.deepEqual(messages,[]);
+  assert.equal(active,false);
+  await bot.handle(msg(OWNER,'/zabor_setup'));
+  assert.equal(registrations,1);
+  assert.equal(active,true);
+  assert.match(messages.at(-1)[1].text,/Подключённые чаты/);
+  assert.ok(messages.every(([method])=>method!=='leaveChat'));
 });

@@ -64,8 +64,10 @@ export function mountTelegram(app, getDatabase) {
     const result = await transaction(await getDatabase(), async client => {
       const { rows: [state] } = await client.query('SELECT chat_id,reset_at FROM telegram_group WHERE singleton FOR UPDATE');
       const { rows: [group] } = await client.query('SELECT active,event_at FROM telegram_connected_groups WHERE chat_id=$1',[chatId]);
-      if (group?.active && senderId === OWNER) return { allowed:true, primary:state.chat_id===chatId };
-      if (senderId !== OWNER || date <= Number(state.reset_at) || (group && date <= Number(group.event_at))) return {allowed:false};
+      if (group?.active) return { allowed:true, primary:state.chat_id===chatId };
+      if (senderId !== OWNER || date <= Number(state.reset_at) || (group && date <= Number(group.event_at))) {
+        return {allowed:false};
+      }
       await client.query(`
         INSERT INTO telegram_connected_groups(chat_id,title,event_at) VALUES ($1,$2,$3)
         ON CONFLICT(chat_id) DO UPDATE SET title=EXCLUDED.title,active=true,event_at=EXCLUDED.event_at`,
@@ -76,7 +78,11 @@ export function mountTelegram(app, getDatabase) {
     // Older installed bot versions send a full welcome for primary !== false.
     // Send all approved joins through registration instead; the actual primary
     // stays in telegram_group and remains visible through /status.
-    res.json(result.allowed ? {allowed:true,primary:false,isPrimary:result.primary} : result);
+    // `allowed` here means allowed to stay, not authorized for customer data.
+    // Older polling bots leave immediately on allowed=false. An unapproved
+    // group is not registered, remains inactive, and cannot use business APIs.
+    res.json(result.allowed ? {allowed:true,primary:false,isPrimary:result.primary} :
+      {allowed:true,primary:false,pending:true});
   });
 
   router.post('/group-left',async(req,res)=>{
