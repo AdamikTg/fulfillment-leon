@@ -29,8 +29,10 @@ export function createCatalog({api,dialog,openDialog,escape,field,button,display
       if(!host.isConnected) return;
       function update() {
         const products=current.products.map((item,index)=>({item,index})).filter(({item})=>matches(item,search.value));
-        listing.innerHTML=products.length ? products.map(({item,index})=>'<tr><td>'+escape(item.name)+'</td><td>'+escape(item.sku || '—')+
-          '</td><td>'+escape(stockFields(item).client||'—')+'</td><td>'+escape(stockFields(item).stock||'—')+
+        listing.innerHTML=products.length ? products.map(({item,index})=>'<tr><td class="catalog-name-cell"><span class="catalog-value" title="'+escape(item.name)+'">'+escape(item.name)+
+          '</span></td><td class="catalog-meta"><span class="catalog-mobile-label" aria-hidden="true">Артикул</span><span class="catalog-value" title="'+escape(item.sku||'—')+'">'+escape(item.sku||'—')+
+          '</span></td><td class="catalog-meta"><span class="catalog-mobile-label" aria-hidden="true">№ клиента</span><span class="catalog-value">'+escape(stockFields(item).client||'—')+
+          '</span></td><td class="catalog-meta"><span class="catalog-mobile-label" aria-hidden="true">Остаток, шт.</span><span class="catalog-value">'+escape(stockFields(item).stock||'—')+'</span>'+
           '</td><td><div class="catalog-row-actions"><button type="button" class="btn flat" title="Изменить" data-edit="'+index+
           '" aria-label="Изменить '+escape(item.name)+'">'+editIcon+'</button><button type="button" class="btn flat" title="Удалить" data-delete="'+index+
           '" aria-label="Удалить '+escape(item.name)+'">'+deleteIcon+'</button></div></td></tr>').join('') :

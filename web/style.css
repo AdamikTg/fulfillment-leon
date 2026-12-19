@@ -290,7 +290,11 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 .catalog-preview-table th:nth-child(2) {width:35%}
 .catalog-preview-table td,.catalog-preview-table th {padding:7px}
 .catalog-table {min-width:0;table-layout:fixed}
-.catalog-table th:nth-child(2) {width:24%}
+.catalog-table th:nth-child(2) {width:15%}
+.catalog-table th:nth-child(3),.catalog-table th:nth-child(4) {width:13%}
+.catalog-table .catalog-value {display:block;max-width:100%;overflow-x:auto;white-space:nowrap;scrollbar-width:none;overscroll-behavior-inline:contain}
+.catalog-table .catalog-value::-webkit-scrollbar {display:none}
+.catalog-mobile-label {display:none}
 .catalog-table th:last-child {width:106px;text-align:right}
 .catalog-row-actions {display:flex;justify-content:flex-end;gap:2px}
 .catalog-row-actions .btn {display:inline-grid;place-items:center;flex:none;width:40px;height:40px;min-height:40px;padding:0}
@@ -298,6 +302,20 @@ dialog.navigation {position:fixed;inset:0 auto 0 0;margin:0;width:min(290px,calc
 @media (pointer:coarse) {
   .catalog-row-actions .btn {width:44px;height:44px;min-height:44px}
 }
+@media (max-width:680px) {
+  .catalog-table {display:block}
+  .catalog-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .catalog-table tbody {display:block}
+  .catalog-table tbody tr {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.2fr) auto;align-items:center;padding:9px 8px;gap:4px 5px}
+  .catalog-table tbody tr+tr {border-top:1px solid var(--rule)}
+  .catalog-table tbody td {min-width:0;padding:0;border:0}
+  .catalog-table .catalog-name-cell,.catalog-table tbody td.empty {grid-column:1/-1}
+  .catalog-table .catalog-name-cell {font-weight:600}
+  .catalog-mobile-label {display:block;color:var(--muted);font-size:11px;white-space:nowrap;line-height:1.3;margin-bottom:3px}
+  .catalog-table .catalog-meta .catalog-value {font-size:13px;font-variant-numeric:tabular-nums}
+  .catalog-row-actions .btn {width:38px;height:40px;min-height:40px}
+}
+
 .client-picker-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px}
 .clients-list th:last-child {width:1%;text-align:right}
 .clients-list th:last-child,.clients-list td:last-child:not([colspan]) {padding-inline-end:6px}
