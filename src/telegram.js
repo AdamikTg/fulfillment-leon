@@ -4,6 +4,7 @@ import { operatorRouter } from './operator.js';
 import { historyRouter } from './chat-history.js';
 import { pickupBotRouter } from './pickup.js';
 import { transaction } from './database.js';
+import { MODEL } from './clodex-haiku.mjs';
 import { MAX_COMMAND, OWNER, STAFF, parseCommand, parseOrder } from '../telegram/command.mjs';
 
 const groupId = value => typeof value === 'string' && /^-[1-9]\d{0,14}$/.test(value);
@@ -25,6 +26,15 @@ export function mountTelegram(app, getDatabase) {
   router.use('/operator',operatorRouter(getDatabase));
   router.use('/history',historyRouter(getDatabase));
   router.use(express.json({limit: '24kb'}));
+
+  // Configuration check only; never calls Clodex or forwards Telegram data.
+  router.get('/ai/config', (_req, res) => {
+    res.json({
+      model: MODEL,
+      configured: Boolean(process.env.CLODEX_API_KEY?.trim()),
+      automatic: false,
+    });
+  });
 
   router.get('/status', async (_req, res) => {
     const pool = await getDatabase();
