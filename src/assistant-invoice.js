@@ -1,0 +1,71 @@
+import { clean, inspectRows, money } from './shared.js';
+import { setting } from './auth.js';
+
+const testWords=/(?:^|[^а-я])тест(?:а|овый|овую|овое|е|ом)?(?![а-я])/u;
+const build=/\b(?:make|create|prepare)\s+(?:an?\s+)?invoice\b|(?:сдел(?:ай|ать|аем)|созда(?:й|ть|шь)|оформ(?:и|ить|ишь)|подготов(?:ь|ить|ишь)|выстав(?:ь|ить|ишь)|состав(?:ь|ить|ишь)|собер(?:и|ет)|заполни).{0,55}счет(?![а-я])|^счет\s+(?:для|клиент)/u;
+const scheme='Напишите количество и цену за единицу для каждой позиции. Например: «Упаковка 2 шт по 500 ₽; Доставка 1 услуга по 1 000 ₽».';
+const stockField=(item,key)=>item.extra?.find(pair=>pair[0]===key)?.[1]??'';
+const code=value=>String(value??'').trim().replace(/^0+(?=[0-9])/,'');
+const validCode=value=>/^[1-9]\d{0,9}$/.test(code(value));
+const stripMoney=value=>value.replace(/[ \u00a0\u202f]/gu,'');
+const range='(?:[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+|[0-9]{1,10})(?:[,.][0-9]{1,2})?';
+const amountPattern=new RegExp('(?:на сумму|итого|всего)\\s*('+range+')(?=\\s|[₽.!?]|$)','u');
+const amountWithCurrency=new RegExp('(?:^|\\s)('+range+')\\s*(?:₽|руб(?:лей|ля|ль|\\.)?)(?![а-я])','u');
+const rowPattern=new RegExp('^(.+?)\\s+(\\d{1,8}(?:[,.]\\d{1,6})?)\\s*([а-яa-z.]{1,18})?\\s*(?:по|[×*х])\\s*('+range+')\\s*(?:₽|руб(?:лей|ля|ль|\\.)?)?$','iu');
+const cents=value=>{
+  if(!value)return null;
+  const [whole,fraction='']=stripMoney(value).split(/[,.]/u);
+  return BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
+};
+function explicitRows(text,{firstLineOnly=false}={}) {
+  const part=firstLineOnly ? text : text.slice(text.indexOf(':')+1);
+  const fragments=part.split(/[;\r\n]+/u).map(piece=>piece.trim().replace(/[.!?]+$/u,'')).filter(Boolean);
+  if(!fragments.length||fragments.length>30)return null;
+  const rows=[];
+  for(const piece of fragments) {
+    const row=piece.match(rowPattern);
+    if(!row)return null;
+    rows.push({name:clean(row[1]),qty:row[2],unit:row[3]||'шт.',price:stripMoney(row[4])});
+  }
+  const validity=inspectRows(rows);
+  return Object.keys(validity.errors).length===0&&validity.total>0n?{rows,total:validity.total}:null;
+}
+const pause=(message,client)=>({kind:'note',message,context:{client,awaiting:'invoice-lines'}});
+export async function planInvoice(env,original,normalized,client,prior={}) {
+  const starts=build.test(normalized) && !/^(?:(?:а|ну)\s+)?(?:как|где)\s/u.test(normalized) && !/скачать|исправить|удалить|копию|не (?:создавай|делай|выставляй|оформляй|готовь)/u.test(normalized);
+  const collecting=prior.awaiting==='invoice-lines';
+  const addingCode=collecting&&/^\s*(?:№|#)?\s*\d{1,10}[!?.\s]*$/u.test(normalized);
+  const rows=starts? (original.includes(':')?explicitRows(original):null):collecting?explicitRows(original,{firstLineOnly:true}):null;
+  if(!starts&&!rows&&!addingCode&&!(collecting&&testWords.test(normalized)&&amountWithCurrency.test(normalized)))return null;
+  const requested=client||(addingCode?normalized.match(/\d+/u)?.[0]:collecting||/(?:этому\s+клиенту|для\s+него|для\s+нее|ему|ей)/u.test(normalized)?prior.client:null);
+  if(!validCode(requested))return pause('Для какого клиента сделать счёт? Напишите его внутренний номер.');
+  const customer=code(requested);
+  if(testWords.test(normalized)) {
+    const total=cents((normalized.match(amountPattern)||normalized.match(amountWithCurrency))?.[1]);
+    if(total===null||total<=0n)return pause('На какую сумму сделать тестовый счёт? Например: «тест на сумму 10 000 ₽».',customer);
+    const catalog=JSON.parse(await setting(env.DB,'catalog')||'null');
+    const items=(catalog?.products??[]).filter(item=>code(stockField(item,'Номер клиента'))===customer &&
+      /^\d{1,12}$/u.test(stockField(item,'Остаток, шт.')) && Number(stockField(item,'Остаток, шт.'))>0 &&
+      clean(item.name).length>0 && clean(item.name).length<=240).slice(0,500);
+    if(!items.length)return pause('У клиента №'+customer+' нет товаров с указанным положительным остатком. Для теста возьмите клиента с товарами.',customer);
+    const count=BigInt(items.length);
+    if(total<count)return pause('Укажите сумму хотя бы '+money(count)+' ₽, чтобы на каждую тестовую позицию пришлось не меньше копейки.',customer);
+    const testRows=items.map((item,index)=>{
+      const part=total/count+(BigInt(index)<total%count?1n:0n);
+      return {name:clean(item.name),qty:'1',unit:'шт.',price:money(part).replace(/\u202f/gu,'')};
+    });
+    return {kind:'invoice-form',message:'Подготовил тестовый счёт на '+money(total)+' ₽. Использовал по одной штуке из позиций с остатком и распределил сумму между ними. PDF будет с пометкой «Не для оплаты» и не попадёт в историю.',
+      invoice:{test:true,clientNumber:customer,rows:testRows},context:{client:customer}};
+  }
+  if(!rows)return pause(scheme,customer);
+  const requestedTotal=cents(normalized.match(amountPattern)?.[1]);
+  if(requestedTotal!==null&&rows.total!==requestedTotal)
+    return pause('По указанным позициям получается '+money(rows.total)+' ₽, а не '+money(requestedTotal)+' ₽. Проверьте количества или цены.',customer);
+  const pg=Boolean(env.VERCEL||env.DATABASE_URL||env.POSTGRES_URL);
+  const codeExpr=pg?"data::jsonb ->> 'code'":"json_extract(data, '$.code')";
+  const {results}=await env.DB.prepare('SELECT id, name, '+codeExpr+' AS code FROM clients').all();
+  const matches=results.filter(item=>code(item.code)===customer);
+  if(matches.length!==1)return pause(matches.length?'Номер №'+customer+' указан у нескольких клиентов. Уточните номер в разделе «Клиенты».':'Не нашёл карточку клиента №'+customer+'. Сверьте номер в разделе «Клиенты».',customer);
+  return {kind:'invoice-form',message:'Подготовил счёт на '+money(rows.total)+' ₽. Проверьте позиции и нажмите «Сохранить и скачать PDF».',
+    invoice:{test:false,clientNumber:customer,clientId:matches[0].id,rows:rows.rows},context:{client:customer}};
+}

@@ -38,7 +38,7 @@ export async function makePDF(data) {
   pdf.registerFontkit(fontkit);
   const normal = await pdf.embedFont(regular, { subset: true });
   const strong = await pdf.embedFont(bold, { subset: true });
-  pdf.setTitle(TYPES[data.type] + ' № ' + data.number);
+  pdf.setTitle((data.testInvoice?'ТЕСТ — НЕ ДЛЯ ОПЛАТЫ. ':'')+TYPES[data.type] + ' № ' + data.number);
   pdf.setProducer('Фулфилмент');
   const W = 595.28, H = 841.89, left = 32, right = W - left;
   const bottom = H - 37;
@@ -48,6 +48,7 @@ export async function makePDF(data) {
     page = pdf.addPage([W, H]);
     pages.push(page);
     y = 31;
+    if(data.testInvoice) put('ТЕСТОВЫЙ СЧЁТ · НЕ ДЛЯ ОПЛАТЫ',left,12,10,strong);
   };
   const display = text => String(text ?? '').replace(/[\u00a0\u202f]/g,' ');
   const width = (text,size,font=normal) => font.widthOfTextAtSize(display(text),size);

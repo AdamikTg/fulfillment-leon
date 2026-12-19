@@ -42,7 +42,7 @@ export function resetAssistantHistory() {
 
 const fold=value=>normalizeProductName(value??'').toLocaleLowerCase('ru').replaceAll('ё','е');
 const clientCode=value=>value.replace(/^0+(?=[0-9])/,'');
-export function bindAssistant(root,api,escape) {
+export function bindAssistant(root,api,escape,receiveInvoice) {
   const panel=root.querySelector('#assistant-panel');
   const launch=root.querySelector('#assistant-launch');
   const status=panel.querySelector('#assistant-status');
@@ -187,6 +187,11 @@ export function bindAssistant(root,api,escape) {
           details.addEventListener('toggle',syncList);
           response.append(details);
         }
+        if(turn===turns.at(-1)&&result.kind==='invoice-form'&&result.invoice&&receiveInvoice){
+          const action=appendText(response,'button','Открыть заполненный счёт');
+          action.type='button';action.className='btn';
+          action.onclick=()=>receiveInvoice(result.invoice,panel);
+        }
         const choices=result.choices??[];
         if(turn===turns.at(-1)&&choices.length){
           const actions=document.createElement('div');actions.className='assistant-replies';
@@ -226,6 +231,8 @@ export function bindAssistant(root,api,escape) {
       turn.result=result;
       turn.reveal=true;
       if(result.context) chatContext=result.context;
+      if(result.kind==='invoice-form'&&result.invoice&&panel.open&&panel.isConnected&&receiveInvoice)
+        receiveInvoice(result.invoice,panel);
     } catch (problem) {
       if(pendingTurn===turn){
         turn.error=problem?.error||'Не удалось получить ответ. Попробуйте ещё раз.';

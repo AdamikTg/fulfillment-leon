@@ -90,6 +90,7 @@ async function documentInput(body, db, replay=false) {
 }
 async function issue(path,body,db) {
   const releasing=path==='/api/issue';
+  if(body.testInvoice===true) return fail('Тестовый счёт нельзя сохранять как рабочий документ.',422);
   if(releasing && !uuid.test(body.requestKey || '')) return fail('Обновите форму, чтобы выпустить документ.');
   const earlier=releasing ? await db.prepare('SELECT * FROM documents WHERE request_key = ?').bind(body.requestKey).first() : null;
   const {data,error}=await documentInput(body,db,Boolean(earlier));
@@ -118,6 +119,23 @@ async function issue(path,body,db) {
   return pdfResponse(bytes,filename(data),hash,true);
 }
 
+async function testInvoice(body) {
+  const clientNumber=clean(body.assistantClientNumber);
+  const date=clean(body.date);
+  if(body.testInvoice!==true||!/^\d{1,10}$/.test(clientNumber)||!dateValid(date)||
+      !Array.isArray(body.rows)||!body.rows.length||body.rows.length>MAX_ROWS)
+    return fail('Проверьте поля тестового счёта.',422);
+  const {rows,errors,total}=inspectRows(body.rows);
+  if(!rows.length||total<=0n||Object.keys(errors).length)return fail('Проверьте позиции тестового счёта.',422,{rows:errors});
+  const org={name:'Учебный поставщик',inn:'—',kpp:'',address:'',bank:'',bik:'',correspondent:'',account:''};
+  const client={name:'Тестовый клиент №'+clientNumber,inn:'—',kpp:'',address:''};
+  const {makePDF}=await import('./pdf.js');
+  const bytes=await makePDF({type:'invoice',number:'001',date,client,org,rows,total,deadline:'',
+    basis:'Тестовый документ. Не для оплаты.',testInvoice:true});
+  if(bytes.length>1750000)return fail('Тестовый PDF слишком большой.',422);
+  return pdfResponse(bytes,'Тестовый счёт — не для оплаты.pdf',null,false);
+}
+
 async function api(request, env, url) {
   const { DB } = env;
   const path = url.pathname;
@@ -130,7 +148,7 @@ async function api(request, env, url) {
     if(!request.headers.get('Content-Type')?.startsWith('application/json')) return fail('Ожидается JSON.',415);
     const bodyLimit=path==='/api/assistant/ask' ? 49152 :
       path==='/api/catalog' ? CATALOG_BYTE_LIMIT+1024 :
-      path==='/api/issue' || path==='/api/preview' ? 524288 : 200000;
+      path==='/api/issue' || path==='/api/preview' || path==='/api/assistant/test-invoice' ? 524288 : 200000;
     if(Number(request.headers.get('Content-Length'))>bodyLimit) return fail('Слишком много данных.',413);
     try {
       const raw=await request.text();
@@ -148,6 +166,7 @@ async function api(request, env, url) {
   if(!session) return fail('Войдите, чтобы продолжить.',401);
   if(session.first) return fail('Смените временный пароль, чтобы продолжить.',403);
   if(path==='/api/assistant/ask' && method==='POST') return answerAssistant(request,env,body);
+  if(path==='/api/assistant/test-invoice' && method==='POST') return testInvoice(body);
   if(path==='/api/catalog' && method==='GET') {
     return json(JSON.parse(await setting(DB,'catalog') || 'null') || {version:null,products:[]});
   }

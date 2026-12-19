@@ -328,3 +328,18 @@ test('Clodex contract pins Haiku and sends system instructions separately',async
     }});
   assert.deepEqual(parseSelection(response,[{id:'catalog'}],false),['catalog']);
 });
+test('assistant recognizes the actual invoice request before a catalog lookup and tests exact totals',async()=>{
+  for(const sentence of ['так а сделай счет с клиентом 26 и его товарами на сумму 10000 рублей просто для теста','Сделай тестовый счёт клиенту 26 на сумму 10 000,13 ₽']) {
+    const reply=await run(sentence,[]);
+    assert.equal(reply.body.kind,'invoice-form');
+    assert.equal(reply.body.invoice.test,true);
+    assert.deepEqual(reply.body.invoice.rows,[{name:'Тестовая коробка',qty:'1',unit:'шт.',price:sentence.includes(',13')?'10000,13':'10000,00'}]);
+    assert.deepEqual(calls,[]);
+  }
+  const real=await run('Сделай счёт клиенту 26 с его товарами на сумму 10000 рублей',[]);
+  assert.equal(real.body.kind,'note');
+  assert.match(real.body.message,/количество и цену/);
+  assert.equal(real.body.context.client,'26');
+  const help=await run('Как сделать счёт?', ['new-document']);
+  assert.notEqual(help.body.kind,'invoice-form');
+});

@@ -1,3 +1,4 @@
+import { planInvoice } from './assistant-invoice.js';
 import { MAX_ASSISTANT_HISTORY, MAX_HISTORY_QUESTION, MAX_HISTORY_ANSWER } from './assistant-history.js';
 import { knowledge } from './assistant-knowledge.js';
 import { normalizeProductName,stockAvailabilityRank } from './catalog.js';
@@ -476,7 +477,13 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
   if(typeof body.question!=='string' || !body.question.trim() || body.question.length>300) return fail('Введите вопрос до 300 символов.',422);
   const prior=body.context&&typeof body.context==='object'?body.context:{};
   const recent=normalizeAssistantHistory(body.history);
-  const isRecall=recallRequest.test(normalize(body.question));
+  const current=normalize(body.question);
+  const isRecall=recallRequest.test(current);
+  if(!isRecall&&!restriction(current)) {
+    const client=(current.match(forwardClient)||current.match(reverseClient))?.[1];
+    const invoice=await planInvoice(env,body.question,current,client,prior);
+    if(invoice)return json(invoice);
+  }
   let plan=isRecall?{kind:'recall'}:planQuestion(body.question,prior);
   const follow=isFollowUp(body.question,recent);
   if(follow&&(plan.kind==='off-topic'||(plan.kind==='faq'&&plan.hits.every(hit=>hit.article.id==='responsibility')))){

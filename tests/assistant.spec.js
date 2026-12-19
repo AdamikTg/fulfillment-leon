@@ -193,3 +193,63 @@ test('follow-ups send the previous question and answer until page refresh',async
   await expect(dialog.getByText('Первый ответ.',{exact:true})).toBeVisible();
   expect(sent[2].history).toEqual([]);
 });
+
+test('assistant fills the actual document form, protects changes, and never saves a test invoice in history',async ({page})=>{
+  const pass='assistant-invoice-test-password';
+  await page.goto('/'); 
+  await page.getByLabel('Пароль',{exact:true}).fill('test-setup-password');
+  await page.getByRole('button',{name:'Войти',exact:true}).click();
+  await page.getByLabel('Временный пароль').fill('test-setup-password');
+  await page.getByLabel('Новый пароль').fill(pass);
+  await page.getByRole('button',{name:'Сменить пароль',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Новый документ'})).toBeVisible();
+  expect((await page.request.put('/api/catalog',{data:{version:null,products:[
+    {name:'Тестовая коробка',sku:'BOX-A',unit:'шт.',extra:[['Номер клиента','26'],['Остаток, шт.','12']]},
+    {name:'Тестовый пакет',sku:'PKG-A',unit:'шт.',extra:[['Номер клиента','26'],['Остаток, шт.','35']]},
+    {name:'Товар без остатка',sku:'ZERO',unit:'шт.',extra:[['Номер клиента','26'],['Остаток, шт.','0']]},
+  ]}})).ok()).toBeTruthy();
+  const launch=page.getByRole('button',{name:'ИИ-ассистент',exact:true});
+  async function ask(question) {
+    await launch.click();
+    const input=page.getByRole('textbox',{name:'Ваш вопрос'});
+    await input.fill(question);
+    await input.press('Enter');
+  }
+  await page.goto('/#catalog');
+  await ask('так а сделай счет с клиентом 26 и его товарами на сумму 10000 рублей просто для теста');
+  await expect(page.getByRole('heading',{name:'Новый документ',exact:true})).toBeVisible();
+  await expect(page.locator('#client-value')).toHaveText('Тестовый клиент №26');
+  await expect(page.locator('#name-0')).toHaveValue('Тестовая коробка');
+  await expect(page.locator('#name-1')).toHaveValue('Тестовый пакет');
+  await expect(page.locator('#name-2')).toHaveCount(0);
+  await expect(page.locator('#total')).toHaveText('10 000,00 ₽');
+  await expect(page.getByRole('button',{name:'Сохранить и скачать PDF'})).toHaveCount(0);
+  const downloading=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Скачать тестовый PDF'}).click();
+  const pdf=await downloading;
+  expect(pdf.suggestedFilename()).toContain('не для оплаты');
+  expect(await pdf.failure()).toBeNull();
+  expect(await (await page.request.get('/api/history')).json()).toEqual([]);
+  expect((await page.request.post('/api/issue',{data:{testInvoice:true}})).status()).toBe(422);
+  await page.getByRole('button',{name:'Начать новый документ'}).click();
+  await page.locator('#basis').fill('Нельзя потерять');
+  await ask('Сделай счёт клиенту 001: Упаковка 2 шт по 500 ₽; Доставка 1 услуга по 2 000 ₽');
+  const replace=page.getByRole('dialog',{name:'Заменить текущий документ?'});
+  await expect(replace).toBeVisible();
+  await replace.getByRole('button',{name:'Оставить текущий'}).click();
+  await expect(page.locator('#basis')).toHaveValue('Нельзя потерять');
+  await launch.click();
+  await page.getByRole('button',{name:'Открыть заполненный счёт'}).click();
+  await replace.getByRole('button',{name:'Загрузить счёт от ассистента'}).click();
+  await expect(page.locator('#client-value')).toContainText('Маяк Маркет');
+  await expect(page.locator('#qty-0')).toHaveValue('2');
+  await expect(page.locator('#price-1')).toHaveValue('2000');
+  await expect(page.locator('#total')).toHaveText('3 000,00 ₽');
+  expect(await (await page.request.get('/api/history')).json()).toEqual([]);
+  const actual=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Сохранить и скачать PDF'}).click();
+  expect(await (await actual).failure()).toBeNull();
+  const history=await (await page.request.get('/api/history')).json();
+  expect(history).toHaveLength(1);
+  expect(String(history[0].total)).toBe('300000');
+});

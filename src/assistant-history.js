@@ -10,6 +10,7 @@ const recordLabels = {
   'client-numbers':'Показал внутренние номера клиентов.',
   pickup:'Показал записанный статус заявки на забор.',
   recall:'Напомнил предыдущий вопрос из этого чата.',
+  'invoice-form':'Подготовил форму счёта в разделе «Новый документ».',
 };
 
 export function recentAssistantTurns(turns) {

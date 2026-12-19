@@ -194,7 +194,7 @@ function openPage(target) {
     '<main id="main" class="work'+(page==='new'?' document-work':'')+'" tabindex="-1"><header class="page-head"><div><h1>'+routes[page]+'</h1>'+
     '</div></header><div id="view"></div></main>'+assistantPanel()+'</div>';
   const menu=bindNavigation(app);
-  bindAssistant(app,api,escape);
+  bindAssistant(app,api,escape,receiveAssistantInvoice);
   const requestLogout=()=>{
     menu.close();
     if(dirty) {
@@ -244,15 +244,44 @@ function invalidate() {
   previewRevision='';
 }
 
+function receiveAssistantInvoice(invoice,assistant) {
+  if(issueBusy) return showNotice('Дождитесь сохранения текущего документа.');
+  const checked=inspectRows(Array.isArray(invoice?.rows)?invoice.rows:[]);
+  if(!checked.rows.length||checked.rows.length>MAX_ROWS||Object.keys(checked.errors).length||
+      (!invoice.test&&!desk.clients.some(client=>client.id===invoice.clientId)))
+    return showNotice('Не удалось заполнить счёт. Проверьте карточку клиента и обновите страницу.');
+  const fill=()=>{
+    draft={...newDraft(),number:invoice.test?'001':desk.numbers.invoice,clientId:invoice.test?'':invoice.clientId,
+      testInvoice:invoice.test===true,assistantClientNumber:String(invoice.clientNumber??''),
+      basis:invoice.test?'Тестовый счёт. Не для оплаты.':'',
+      rows:checked.rows.map(({name,qty,unit,price})=>({name,qty,unit,price}))};
+    fieldErrors={};
+    invalidate();
+    history.replaceState(null,'','#new');
+    openPage('new');
+    document.querySelector('#main')?.focus();
+    showNotice('Счёт заполнен в разделе «Новый документ».');
+  };
+  assistant.close();
+  if(!dirty) return fill();
+  openDialog('Заменить текущий документ?', '<p class="muted">В форме уже есть несохранённые изменения. Можно оставить их или загрузить счёт от ассистента.</p>'+
+    '<div class="form-actions">'+button('Оставить текущий',{id:'keep-invoice'})+
+    button('Загрузить счёт от ассистента',{id:'replace-invoice',className:'primary'})+'</div>');
+  dialog.querySelector('#keep-invoice').onclick=()=>dialog.close();
+  dialog.querySelector('#replace-invoice').onclick=()=>{dialog.close();fill();};
+}
+
 function renderEditor() {
   const view=document.querySelector('#view');
+  const test=draft.testInvoice===true;
   const client=desk.clients.find(item=>item.id===draft.clientId);
   view.innerHTML='<div class="grid"><section class="editor" aria-label="Поля документа">'+
-    (!desk.org?'<p class="note">Перед выпуском заполните <a href="#org">реквизиты ИП</a>.</p>':'')+
+    (test?'<p class="note"><strong>Тестовый счёт. Не для оплаты.</strong> PDF не попадёт в историю. '+button('Начать новый документ',{id:'end-test'})+'</p>':'')+
+    (!desk.org&&!test?'<p class="note">Перед выпуском заполните <a href="#org">реквизиты ИП</a>.</p>':'')+
     '<form class="docform" id="docform" autocomplete="off"><div class="first-fields"><fieldset class="field"><legend>Тип документа</legend><div class="segmented">'+
-    Object.entries(TYPES).map(([value,label])=>'<label><input type="radio" name="type" value="'+value+'"'+(draft.type===value?' checked':'')+'><span>'+label+'</span></label>').join('')+
-    '</div></fieldset><div class="field"><span class="field-label" id="client-label">Клиент</span><button class="choose" type="button" id="clientId" name="clientId" aria-labelledby="client-label client-value" aria-describedby="clientId-error">'+
-    '<span id="client-value">'+escape(client?client.name:'Выбрать клиента')+'</span>'+icons.down+'</button><span id="clientId-error" class="error" hidden></span></div></div>'+
+    Object.entries(TYPES).map(([value,label])=>'<label><input type="radio" name="type" value="'+value+'"'+(draft.type===value?' checked':'')+(test?' disabled':'')+'><span>'+label+'</span></label>').join('')+
+    '</div></fieldset><div class="field"><span class="field-label" id="client-label">Клиент</span><button class="choose" type="button" id="clientId" name="clientId" aria-labelledby="client-label client-value" aria-describedby="clientId-error"'+(test?' disabled':'')+'>'+
+    '<span id="client-value">'+escape(test?'Тестовый клиент №'+draft.assistantClientNumber:client?client.name:'Выбрать клиента')+'</span>'+icons.down+'</button><span id="clientId-error" class="error" hidden></span></div></div>'+
     '<div class="meta-fields">'+field('number','Номер',draft.number,{numeric:true,max:20})+field('date','Дата',draft.date,{type:'date'})+
     field('basis','Основание',draft.basis,{className:'basis',placeholder:'Например, ФБС',max:240})+'</div>'+
     (draft.type==='invoice'?'<div class="invoice-fields">'+field('waybillNumber','Номер накладной',draft.waybillNumber,{max:50,placeholder:'При наличии'})+
@@ -265,7 +294,7 @@ function renderEditor() {
     '<div class="table-foot"><div><p>Вставьте строки из Excel или Google Таблиц.</p><p id="rows-error" class="error" role="status" hidden></p></div><p id="row-count"></p></div></section>'+
     '<aside class="summary" aria-label="Итог документа"><div class="summary-label"><span>'+ (draft.type==='invoice'?'К оплате':'Стоимость работ') +'</span><small>RUB</small></div><output id="total" class="total num">0,00 ₽</output>'+
     '<p class="tax-label">Без налога (НДС)</p><div class="summary-actions">'+button('Предпросмотр',{id:'preview'})+
-    button('Сохранить и скачать PDF',{id:'issue',className:'primary',icon:'download'})+'</div><p class="error" id="doc-error" role="status" hidden></p></aside></div>';
+    button(test?'Скачать тестовый PDF':'Сохранить и скачать PDF',{id:'issue',className:'primary',icon:'download'})+'</div><p class="error" id="doc-error" role="status" hidden></p></aside></div>';
   const form=document.querySelector('#docform');
   setFormErrors(form,fieldErrors);
   form.onsubmit=event=>event.preventDefault();
@@ -289,6 +318,11 @@ function renderEditor() {
     document.querySelector('input[name="type"]:checked').focus();
   });
   document.querySelector('#clientId').onclick=()=>clientPicker();
+  const endTest=document.querySelector('#end-test');
+  if(endTest) endTest.onclick=()=>{
+    draft={...newDraft(),number:desk.numbers.invoice};dirty=false;fieldErrors={};previewRevision='';pdfEpoch++;
+    renderEditor();
+  };
   document.querySelector('#paste').onclick=()=>pasteDialog();
   document.querySelector('#import-file').onclick=importDialog;
   document.querySelector('#pick-catalog').onclick=()=>catalog.pick(addPositions);
@@ -658,10 +692,12 @@ async function produce(release,control) {
   const epoch=pdfEpoch;
   await loading(control,release?'Сохранение…':'Подготовка…',async()=>{
     try {
-      const result=await api(release?'/api/issue':'/api/preview','POST',{...draft,previewRevision});
+      const test=draft.testInvoice===true;
+      const result=await api(test?'/api/assistant/test-invoice':release?'/api/issue':'/api/preview','POST',{...draft,previewRevision});
       const blob=await result.blob();
       if(release) {
         requestDownload(blob,pdfFilename(result));
+        if(test) {showNotice('Тестовый PDF скачан. В историю он не добавлен.');return;}
         showNotice('Документ сохранён в истории.');
         const type=draft.type;
         const refreshed=await api('/api/workspace').catch(()=>null);
