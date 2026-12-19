@@ -166,13 +166,17 @@ export function bindAssistant(root,api,escape) {
           const details=document.createElement('details');
           details.className='assistant-full-list';
           const count=(result.rows?.length??0)+result.remaining.length;
-          const trigger=appendText(details,'summary','Открыть полный список ('+count+')');
+          const trigger=document.createElement('summary');
+          trigger.insertAdjacentHTML('beforeend','<svg class="assistant-full-list-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M7 4.5h8M7 9h8M7 13.5h8"/><path d="M3 4.5h.2M3 9h.2M3 13.5h.2"/></svg>');
+          const listLabel=appendText(trigger,'span','Открыть полный список ('+count+')');
+          trigger.insertAdjacentHTML('beforeend','<svg class="assistant-full-list-chevron" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>');
+          details.append(trigger);
           const overflow=document.createElement('div');
           overflow.className='assistant-full-rows';
           details.append(overflow);
           function syncList(){
             if(details.open&&!overflow.hasChildNodes()) for(const row of result.remaining) addFact(overflow,row);
-            trigger.textContent=details.open?'Свернуть список':'Открыть полный список ('+count+')';
+            listLabel.textContent=details.open?'Свернуть список':'Открыть полный список ('+count+')';
             turn.fullListOpen=details.open;
           }
           if(turn.fullListOpen){details.open=true;syncList();}

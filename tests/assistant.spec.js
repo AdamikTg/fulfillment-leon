@@ -135,3 +135,31 @@ test('typing dots while in flight and accessible progressive reveal',async ({pag
   await expect(dialog.locator('.assistant-answer .assistant-sr-only')).toHaveText(message);
   await expect(dialog.locator('.assistant-answer span[aria-hidden="true"]')).toHaveText(message);
 });
+
+test('full stock list has warm vector disclosure and expands without another request',async ({page})=>{
+  const rows=Array.from({length:7},(_,i)=>({name:'Учебный товар '+(i+1),client:'26',stock:String(i)}));
+  let asks=0;
+  await page.route('**/api/session',route=>route.fulfill({json:{signedIn:true,role:'staff'}}));
+  await page.route('**/api/workspace',route=>route.fulfill({json:{clients:[],org:null,numbers:{invoice:'001',act:'001'}}}));
+  await page.route('**/api/assistant/ask',route=>{asks++;return route.fulfill({json:{
+    kind:'stock',message:'Найдено 7 позиций.',rows:rows.slice(0,5),remaining:rows.slice(5),total:7,more:true,articles:[],
+  }});});
+  await page.goto('/');
+  await page.getByRole('button',{name:'ИИ-ассистент',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'ИИ-ассистент'});
+  await dialog.getByRole('textbox',{name:'Ваш вопрос'}).fill('Найди товары клиента 26');
+  await dialog.getByRole('button',{name:'Отправить вопрос'}).click();
+  const summary=dialog.locator('.assistant-full-list summary');
+  await expect(summary).toHaveText('Открыть полный список (7)');
+  await expect(summary).toHaveCSS('background-color','rgb(255, 237, 219)');
+  await expect(summary.locator('svg')).toHaveCount(2);
+  await page.setViewportSize({width:390,height:844});
+  expect((await summary.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await summary.click();
+  await expect(summary).toHaveText('Свернуть список');
+  await expect(dialog.getByText('Учебный товар 7')).toBeVisible();
+  expect(asks).toBe(1);
+  await summary.click();
+  await expect(dialog.getByText('Учебный товар 7')).toBeHidden();
+  await expect(summary.locator('svg')).toHaveCount(2);
+});
