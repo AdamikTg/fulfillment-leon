@@ -110,10 +110,14 @@ export function operatorRouter(getDatabase) {
     if (!query) return res.sendStatus(400);
     const inviteOnly=req.body.inviteOnly===true;
     if (inviteOnly && !req.canInvite) return deny(res);
+    const internal=query.match(/^(?:(?:№|#|номер\s+|клиент\s+)\s*)?(\d{1,10})$/iu)?.[1]?.replace(/^0+/,'')||null;
     const {rows} = await req.pickupDb.query(`
-      SELECT c.id,c.name,c.inn FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id
-      WHERE (NOT $2::boolean OR p.client_id IS NULL) AND (position(lower($1) in lower(c.name))>0 OR c.inn=$1)
-      ORDER BY c.name,c.id LIMIT 9`,[query,inviteOnly]);
+      SELECT c.id,c.name,c.inn,c.data::jsonb->>'code' AS code FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id
+      WHERE (NOT $2::boolean OR p.client_id IS NULL) AND (
+        position(lower($1) in lower(c.name))>0 OR c.inn=$1 OR
+        ($3::text IS NOT NULL AND regexp_replace(trim(c.data::jsonb->>'code'), '^0+', '')=$3))
+      ORDER BY CASE WHEN $3::text IS NOT NULL AND regexp_replace(trim(c.data::jsonb->>'code'), '^0+', '')=$3 THEN 0
+                    WHEN c.inn=$1 THEN 1 ELSE 2 END,c.name,c.id LIMIT 9`,[query,inviteOnly,internal]);
     res.json({clients:rows.slice(0,8),more:rows.length>8});
   });
   router.post('/client-orders',async (req,res)=>{
