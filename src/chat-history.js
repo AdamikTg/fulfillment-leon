@@ -8,7 +8,7 @@ import { historyChatId, historySource } from '../telegram/history-import.mjs';
 
 const cap=2000;
 const gone=res=>res.status(409).json({error:'Откройте подтверждение для этого чата заново.'});
-const candidateSelect='SELECT c.id,c.name,c.inn FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id';
+const candidateSelect="SELECT c.id,c.name,c.inn,c.data::jsonb->>'code' AS code FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id";
 const eligibleEntry = entry => ['opening','pickup','receipt','work','shipment','planned'].includes(entry?.kind) &&
   plain(entry.excerpt,240) && (entry.number==null||valid(entry.number,idPattern)) &&
   (entry.link==null||historySource(entry.link)) && Number.isSafeInteger(entry.moment) &&
