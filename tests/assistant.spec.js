@@ -252,4 +252,16 @@ test('assistant fills the actual document form, protects changes, and never save
   const history=await (await page.request.get('/api/history')).json();
   expect(history).toHaveLength(1);
   expect(String(history[0].total)).toBe('300000');
+  await page.locator('#name-0').fill('Моя строка');
+  await page.locator('#qty-0').fill('1');
+  await page.locator('#price-0').fill('5');
+  await ask('Добавь товары клиента 26 в счёт');
+  await expect(page.locator('#name-0')).toHaveValue('Моя строка');
+  await expect(page.locator('#name-1')).toHaveValue('Тестовая коробка');
+  await expect(page.locator('#name-2')).toHaveValue('Тестовый пакет');
+  await expect(page.locator('#qty-1')).toHaveValue('');
+  await expect(page.locator('#price-1')).toHaveValue('');
+  await expect(page.getByRole('button',{name:'Сохранить и скачать PDF'})).toBeDisabled();
+  expect(await (await page.request.get('/api/history')).json()).toHaveLength(1);
+
 });

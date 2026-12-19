@@ -11,6 +11,7 @@ const recordLabels = {
   pickup:'Показал записанный статус заявки на забор.',
   recall:'Напомнил предыдущий вопрос из этого чата.',
   'invoice-form':'Подготовил форму счёта в разделе «Новый документ».',
+  'invoice-items':'Подобрал позиции каталога для добавления в счёт.',
 };
 
 export function recentAssistantTurns(turns) {

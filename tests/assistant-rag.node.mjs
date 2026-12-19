@@ -343,3 +343,18 @@ test('assistant recognizes the actual invoice request before a catalog lookup an
   const help=await run('Как сделать счёт?', ['new-document']);
   assert.notEqual(help.body.kind,'invoice-form');
 });
+test('add-to-invoice requests bring catalog rows but never stock as quantity or price',async()=>{
+  const all=await run('Добавь товары клиента 26 в счёт',[]);
+  assert.equal(all.body.kind,'invoice-items');
+  assert.deepEqual(all.body.invoice.rows,[{name:'Тестовая коробка',unit:'шт.',qty:'',price:''}]);
+  const stock=await run('Найди товары клиента 26',[]);
+  const follow=await run('Добавь их в счёт',[],{context:stock.body.context});
+  assert.equal(follow.body.kind,'invoice-items');
+  assert.equal(follow.body.invoice.rows.length,2);
+  const specific=await run('Добавь шуруповёрт в счёт клиента 26',[]);
+  assert.deepEqual(specific.body.invoice.rows.map(x=>x.name),['Шуруповёрт DeWolt']);
+  const missing=await run('Добавь товары в счёт',[]);
+  assert.equal(missing.body.context.awaiting,'invoice-items');
+  assert.equal((await run('26',[],{context:missing.body.context})).body.kind,'invoice-items');
+  assert.notEqual((await run('Как добавить товары в счёт?',[])).body.kind,'invoice-items');
+});

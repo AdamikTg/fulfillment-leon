@@ -1,4 +1,5 @@
-import { clean, inspectRows, money } from './shared.js';
+import { clean, inspectRows, money, MAX_ROWS } from './shared.js';
+import { normalizeProductName } from './catalog.js';
 import { setting } from './auth.js';
 
 const testWords=/(?:^|[^а-я])тест(?:а|овый|овую|овое|е|ом)?(?![а-я])/u;
@@ -68,4 +69,49 @@ export async function planInvoice(env,original,normalized,client,prior={}) {
   if(matches.length!==1)return pause(matches.length?'Номер №'+customer+' указан у нескольких клиентов. Уточните номер в разделе «Клиенты».':'Не нашёл карточку клиента №'+customer+'. Сверьте номер в разделе «Клиенты».',customer);
   return {kind:'invoice-form',message:'Подготовил счёт на '+money(rows.total)+' ₽. Проверьте позиции и нажмите «Сохранить и скачать PDF».',
     invoice:{test:false,clientNumber:customer,clientId:matches[0].id,rows:rows.rows},context:{client:customer}};
+}
+
+const normalizeName=value=>normalizeProductName(value).toLocaleLowerCase('ru').replaceAll('ё','е');
+export async function planInvoiceItems(env,original,normalized,client,prior={},activeClient) {
+  const operation=normalized.match(/^(?:(?:а|ну|тогда|так|можешь|пожалуйста|давай)[, ]+)*(?:добавь|добавить|вставь|вставить|закинь|перенеси|перенести)(?![а-я])\s*(.*)$/u);
+  const expecting=prior.awaiting==='invoice-items';
+  const reply=expecting&&normalized.match(/^(?:№|#)?\s*(\d{1,10})[!.?]?$/u);
+  if(!operation&&!reply)return null;
+  const text=operation?.[1]??'';
+  if(operation&&!/товар|позици|строк|счет|документ/u.test(text) &&
+      !/^(?:это|их|все|вот эти)[?.!\s]*$/u.test(text)&&!(prior.stockSelection&&!text))return null;
+  if(operation&&/нового клиента|карточк|в каталог|в реестр|заявк|забор/u.test(text))return null;
+  const reference=Boolean(prior.stockSelection&&!text&&!reply)||/^(?:все\s+)?(?:их|эти|те|что нашел|это)(?:\s|[?.!]|$)/u.test(text);
+  const customer=code(client||reply?.[1]||(reference?prior.client:null)||activeClient||prior.client);
+  if(!validCode(customer))return {kind:'note',message:'Товары какого клиента добавить в счёт? Напишите его внутренний номер.',context:{awaiting:'invoice-items'}};
+  const catalog=JSON.parse(await setting(env.DB,'catalog')||'null');
+  const scope=reference&&code(prior.client)===customer&&prior.stockSelection&&typeof prior.stockSelection==='object'?prior.stockSelection:null;
+  const sku=text.match(/(?:артикул[а-я]*|sku)\s*[№#: ]*([a-zа-я0-9_.\/-]{1,120})/iu)?.[1]??(typeof scope?.sku==='string'?scope.sku.slice(0,120):'');
+  const quoted=original.match(/[«“"]([^»”"]{1,160})[»”"]/u)?.[1];
+  const generic=reply||reference||/^(?:(?:в|к)\s+(?:новый\s+|текущий\s+)?(?:счет|документ)\s+)?(?:все(?:\s+|$)|(?:товары|позиции|строки)(?:\s|[?.!]|$))/u.test(text);
+  const target=!quoted&&!generic&&!sku ? text
+    .replace(/(?:клиент[а-я]*\s*(?:№|#|под\s+номером)?\s*\d{1,10})/u,' ')
+    .replace(/(?:в|к)\s+(?:новый\s+|текущий\s+)?(?:счет|документ)(?![а-я])/u,' ')
+    .replace(/^(?:товар|позицию)\s+/u,'').replace(/[?!.]+$/u,'').trim():'';
+  if(!generic&&!quoted&&!sku&&(!target||/^(?:товар|позицию|строку)$/u.test(target)))
+    return {kind:'note',message:'Какую позицию добавить? Укажите название товара или артикул.',context:{client:customer}};
+
+  const terms=Array.isArray(scope?.product)?scope.product.filter(term=>typeof term==='string'&&/^[\p{L}\p{N}]{1,40}$/u.test(term)).slice(0,12):[];
+  if(reference&&!scope)return {kind:'note',message:'Не вижу, какие позиции вы имеете в виду. Напишите номер клиента, название или артикул.'};
+  const showEmpty=/включая.{0,18}(?:нул|без остатка)|даже.{0,18}(?:нул|без остатка)|все.{0,35}без остатка/u.test(text);
+  const matches=(catalog?.products??[]).filter(item=>{
+    if(code(stockField(item,'Номер клиента'))!==customer||!clean(item.name)||clean(item.name).length>240)return false;
+    const name=normalizeName(item.name);
+    if(sku&&normalizeName(item.sku)!==normalizeName(sku))return false;
+    if((quoted||target)&&!name.includes(normalizeName(quoted||target)))return false;
+    if(terms.length&&!terms.every(term=>name.includes(term)))return false;
+    const stock=stockField(item,'Остаток, шт.');
+    return (showEmpty||scope||quoted||target||sku)||(/^\d{1,12}$/u.test(stock)&&Number(stock)>0);
+  });
+  if(!matches.length)return {kind:'note',message:'В каталоге не нашёл подходящих товаров клиента №'+customer+'. Ничего не добавил.',context:{client:customer}};
+  if((quoted||target||sku)&&matches.length>1)return {kind:'note',message:'Нашёл несколько подходящих товаров. Укажите точное название или артикул; пока ничего не добавил.',context:{client:customer}};
+  if(matches.length>MAX_ROWS)return {kind:'note',message:'Найдено больше '+MAX_ROWS+' строк. Уточните артикул или название товара.'};
+  const rows=matches.map(item=>({name:clean(item.name),unit:clean(item.unit).length<=18&&clean(item.unit)||'шт.',qty:'',price:''}));
+  return {kind:'invoice-items',message:'Нашёл позиции клиента №'+customer+': '+rows.length+'. Количество и цену не подставляю из остатков.',
+    invoice:{add:true,clientNumber:customer,rows},context:{client:customer}};
 }

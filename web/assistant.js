@@ -42,7 +42,7 @@ export function resetAssistantHistory() {
 
 const fold=value=>normalizeProductName(value??'').toLocaleLowerCase('ru').replaceAll('ё','е');
 const clientCode=value=>value.replace(/^0+(?=[0-9])/,'');
-export function bindAssistant(root,api,escape,receiveInvoice) {
+export function bindAssistant(root,api,escape,receiveInvoice,activeClient) {
   const panel=root.querySelector('#assistant-panel');
   const launch=root.querySelector('#assistant-launch');
   const status=panel.querySelector('#assistant-status');
@@ -187,10 +187,14 @@ export function bindAssistant(root,api,escape,receiveInvoice) {
           details.addEventListener('toggle',syncList);
           response.append(details);
         }
-        if(turn===turns.at(-1)&&result.kind==='invoice-form'&&result.invoice&&receiveInvoice){
-          const action=appendText(response,'button','Открыть заполненный счёт');
+        if(turn===turns.at(-1)&&!result.applied&&['invoice-form','invoice-items'].includes(result.kind)&&result.invoice&&receiveInvoice){
+          const action=appendText(response,'button',result.kind==='invoice-items'?'Добавить позиции в счёт':'Открыть заполненный счёт');
           action.type='button';action.className='btn';
-          action.onclick=()=>receiveInvoice(result.invoice,panel);
+          action.onclick=()=>{
+            const issue=receiveInvoice(result.invoice,panel);
+            if(typeof issue==='string'){result.message=issue;renderCurrent?.(true);}
+            if(issue===true){result.applied=true;renderCurrent?.(false);}
+          };
         }
         const choices=result.choices??[];
         if(turn===turns.at(-1)&&choices.length){
@@ -226,13 +230,16 @@ export function bindAssistant(root,api,escape,receiveInvoice) {
     question.value='';
     renderCurrent?.(true);
     try {
-      const result=await api('/api/assistant/ask','POST',{question:text,context:chatContext,history});
+      const result=await api('/api/assistant/ask','POST',{question:text,context:chatContext,history,activeClient:activeClient?.()});
       if(pendingTurn!==turn) return;
       turn.result=result;
       turn.reveal=true;
       if(result.context) chatContext=result.context;
-      if(result.kind==='invoice-form'&&result.invoice&&panel.open&&panel.isConnected&&receiveInvoice)
-        receiveInvoice(result.invoice,panel);
+      if(['invoice-form','invoice-items'].includes(result.kind)&&result.invoice&&panel.open&&panel.isConnected&&receiveInvoice){
+        const issue=receiveInvoice(result.invoice,panel);
+        if(typeof issue==='string')result.message=issue;
+        if(issue===true)result.applied=true;
+      }
     } catch (problem) {
       if(pendingTurn===turn){
         turn.error=problem?.error||'Не удалось получить ответ. Попробуйте ещё раз.';

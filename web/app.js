@@ -194,7 +194,7 @@ function openPage(target) {
     '<main id="main" class="work'+(page==='new'?' document-work':'')+'" tabindex="-1"><header class="page-head"><div><h1>'+routes[page]+'</h1>'+
     '</div></header><div id="view"></div></main>'+assistantPanel()+'</div>';
   const menu=bindNavigation(app);
-  bindAssistant(app,api,escape,receiveAssistantInvoice);
+  bindAssistant(app,api,escape,receiveAssistantInvoice,assistantActiveClient);
   const requestLogout=()=>{
     menu.close();
     if(dirty) {
@@ -244,7 +244,32 @@ function invalidate() {
   previewRevision='';
 }
 
+const invoiceClientCode=value=>String(value??'').trim().replace(/^0+(?=[0-9])/,'');
+function assistantActiveClient(){
+  return draft.testInvoice?draft.assistantClientNumber:desk.clients.find(client=>client.id===draft.clientId)?.code;
+}
+function appendAssistantItems(invoice,assistant) {
+  if(issueBusy)return 'Дождитесь сохранения текущего документа, затем добавьте позиции.';
+  if(draft.type!=='invoice')return 'Сейчас открыт акт. Выберите «Счёт на оплату», чтобы добавить позиции в счёт.';
+  const client=invoiceClientCode(invoice.clientNumber);
+  if(!/^[1-9]\d{0,9}$/.test(client))return 'Не удалось определить номер клиента. Ничего не добавил.';
+  if((draft.clientId||draft.testInvoice)&&invoiceClientCode(assistantActiveClient())!==client)
+    return 'В открытом счёте выбран другой клиент. Чтобы не смешивать товары, я ничего не добавил.';
+  const rows=Array.isArray(invoice.rows)?invoice.rows.filter(row=>clean(row?.name)&&clean(row.name).length<=240)
+    .map(row=>({name:clean(row.name),unit:clean(row.unit).slice(0,18)||'шт.',qty:'',price:''})):[];
+  if(!rows.length)return 'Нет позиций для добавления.';
+  if(draft.rows.filter(hasPosition).length+rows.length>MAX_ROWS)return 'Позиции не добавлены: в счёте может быть не больше '+MAX_ROWS+' строк.';
+  const cards=desk.clients.filter(item=>invoiceClientCode(item.code)===client);
+  if(!draft.clientId&&!draft.testInvoice&&cards.length===1) draft.clientId=cards[0].id;
+  assistant.close();
+  if(page!=='new'){history.replaceState(null,'','#new');openPage('new');}
+  else renderEditor();
+  addPositions(rows);
+  showNotice('Добавлено позиций: '+rows.length+'. '+(!draft.clientId&&!draft.testInvoice?'Выберите клиента, укажите количество и цены.':'Укажите количество и цены.'));
+  return true;
+}
 function receiveAssistantInvoice(invoice,assistant) {
+  if(invoice?.add===true)return appendAssistantItems(invoice,assistant);
   if(issueBusy) return showNotice('Дождитесь сохранения текущего документа.');
   const checked=inspectRows(Array.isArray(invoice?.rows)?invoice.rows:[]);
   if(!checked.rows.length||checked.rows.length>MAX_ROWS||Object.keys(checked.errors).length||

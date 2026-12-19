@@ -1,4 +1,4 @@
-import { planInvoice } from './assistant-invoice.js';
+import { planInvoice, planInvoiceItems } from './assistant-invoice.js';
 import { MAX_ASSISTANT_HISTORY, MAX_HISTORY_QUESTION, MAX_HISTORY_ANSWER } from './assistant-history.js';
 import { knowledge } from './assistant-knowledge.js';
 import { normalizeProductName,stockAvailabilityRank } from './catalog.js';
@@ -482,6 +482,10 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
   if(!isRecall&&!restriction(current)) {
     const client=(current.match(forwardClient)||current.match(reverseClient))?.[1];
     const invoice=await planInvoice(env,body.question,current,client,prior);
+    if(!invoice){
+      const items=await planInvoiceItems(env,body.question,current,client,prior,body.activeClient);
+      if(items)return json(items);
+    }
     if(invoice)return json(invoice);
   }
   let plan=isRecall?{kind:'recall'}:planQuestion(body.question,prior);
@@ -522,7 +526,7 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
   const {DB:db}=env;
   if(['general','about-model','contextual'].includes(plan.kind)) return generalAnswer(ask,env,body.question,plan.kind==='about-model',recent);
   const records=plan.kind==='faq'?null:await collectRecords(db,plan);
-  const clientContext=plan.client?{client:plan.client,mode:plan.listOnly?'catalog':'stock',...(plan.listOnly&&records.more?{next:records.offset+lookupLimit}:{})}:null;
+  const clientContext=plan.client?{client:plan.client,mode:plan.listOnly?'catalog':'stock',...(plan.listOnly&&records.more?{next:records.offset+lookupLimit}:{}),...(plan.kind==='stock'&&!plan.count&&records.rows.length?{stockSelection:{sku:plan.sku??'',product:plan.product??[]}}:{})}:null;
   if(records && !records.rows.length) return json({kind:'note',message:plan.kind==='stock'?
     'В каталоге ничего не нашёл. Проверьте номер клиента, название или артикул.':
     'Не нашёл заявку с таким номером. Проверьте номер в разделе «Забор товара».',context:clientContext});
