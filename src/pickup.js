@@ -24,6 +24,16 @@ export const stageHistory = `COALESCE((SELECT jsonb_agg(jsonb_build_object('stag
 const validPhone = value => /^\+?[\d ()-]+$/.test(value) && /^\d{7,15}$/.test(value.replace(/\D/g, ''));
 export const plain = (value, max) => typeof value === 'string' && value.trim().length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value.trim() : '';
 
+const badWaybill='Проверьте накладную. Максимальный размер файла — 2,5 МБ.';
+function decodeWaybill(file) {
+  const name=plain(file?.name,150).replace(/[\\/]/g,'_');
+  if(!name||typeof file?.data!=='string'||file.data.length>Math.ceil(pickupFileBytes/3)*4||
+     !/^[A-Za-z0-9+/]+={0,2}$/.test(file.data))return null;
+  const bytes=Buffer.from(file.data,'base64');
+  if(!bytes.length||bytes.length>pickupFileBytes||bytes.toString('base64')!==file.data)return null;
+  return {name,bytes};
+}
+
 export function mountPickupSite(app, getDatabase) {
   const router = Router();
   app.use('/api/pickups', router);
@@ -52,15 +62,9 @@ export function mountPickupSite(app, getDatabase) {
     const phone = plain(req.body.phone, 45);
     if (!address) return fail(res, 422, 'Укажите место забора.');
     if (!validPhone(phone)) return fail(res, 422, 'Проверьте контактный номер.');
-    let fileName = null;
-    let attachment = null;
-    if (file != null) {
-      fileName = plain(file.name, 150).replace(/[\\/]/g, '_');
-      if (!fileName || typeof file.data !== 'string' || file.data.length > Math.ceil(pickupFileBytes / 3) * 4 ||
-          !/^[A-Za-z0-9+/]+={0,2}$/.test(file.data)) return fail(res, 422, 'Проверьте накладную. Максимальный размер файла — 2,5 МБ.');
-      attachment = Buffer.from(file.data, 'base64');
-      if (!attachment.length || attachment.length > pickupFileBytes) return fail(res, 422, 'Проверьте накладную. Максимальный размер файла — 2,5 МБ.');
-    }
+    const decoded=file==null?null:decodeWaybill(file);
+    if(file!=null&&!decoded)return fail(res,422,badWaybill);
+    const fileName=decoded?.name??null, attachment=decoded?.bytes??null;
     const params = [id, clientId, address, phone, fileName, attachment];
     const { rows: [created] } = await req.pickupDb.query(`
       INSERT INTO pickups (id,client_id,client_name,telegram_id,number,submitted,address,phone,file_name,attachment)
@@ -74,6 +78,19 @@ export function mountPickupSite(app, getDatabase) {
       AND last_message=0 AND number IS NOT NULL`, params);
     if (!previous) return fail(res, 409, 'Не удалось создать заявку. Проверьте карточку клиента и откройте форму заново.');
     res.json(previous);
+  });
+  router.post('/:id/file',json({limit:'3900kb'}),async(req,res)=>{
+    const id=req.params.id;
+    if(!valid(id,uuid))return fail(res,404,'Заявка не найдена.');
+    const file=decodeWaybill(req.body?.file);
+    if(!file)return fail(res,422,badWaybill);
+    const {rows:[saved]}=await req.pickupDb.query(
+      'UPDATE pickups SET file_name=$2,attachment=$3 WHERE id=$1 AND number IS NOT NULL AND attachment IS NULL RETURNING file_name',
+      [id,file.name,file.bytes]);
+    if(saved)return res.status(201).json(saved);
+    const {rows:[existing]}=await req.pickupDb.query('SELECT file_name FROM pickups WHERE id=$1 AND number IS NOT NULL',[id]);
+    if(!existing)return fail(res,404,'Заявка не найдена.');
+    return fail(res,409,'В заявке уже есть накладная. Обновите карточку.');
   });
   router.use(json({ limit: '4kb' }));
 

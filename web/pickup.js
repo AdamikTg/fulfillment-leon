@@ -17,6 +17,17 @@ const delivery = { pending:'Уведомление ожидает отправк
 const deliveryText = row => row.delivery === 'failed' ?
   'Уведомление не доставлено. Статус «' + pickupStatuses[row.stage] + '» сохранён.' : delivery[row.delivery] || '';
 
+async function waybillPayload(file) {
+  if(!file?.name||!file.size||file.size>2_500_000) throw Error('Выберите непустой файл размером до 2,5 МБ.');
+  const data=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result.split(',')[1]);
+    reader.onerror=()=>reject(Error('Не удалось открыть выбранный файл.'));
+    reader.readAsDataURL(file);
+  });
+  return {name:file.name,data};
+}
+
 export function createPickupView({ api, dialog, openDialog, escape, field, button, displayError, msg, loading, showNotice, getClients }) {
   async function render(view, canManage) {
     const columns=canManage?6:5;
@@ -179,16 +190,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
           return;
         }
         try {
-          let file;
-          if (attachment.name) {
-            const data = await new Promise((resolve,reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result.split(',')[1]);
-              reader.onerror = reject;
-              reader.readAsDataURL(attachment);
-            });
-            file = { name: attachment.name, data };
-          }
+          const file=attachment.name?await waybillPayload(attachment):undefined;
           const created = await api('/api/pickups','POST',{id,clientId,address,phone,file});
           if (form.isConnected && dialog.open) dialog.close();
           showNotice('Заявка №' + created.number + ' создана.');
@@ -245,7 +247,13 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       (received?'<p><strong>Фактическая приёмка</strong> · '+escape(time.format(new Date(received.confirmed)))+' · '+
         escape(pickupQuantity(received.data.quantity)+' '+item.unit)+'</p>':'')+'<p>' + escape(price) + '</p>' + priceControls +
       (item.file_name ? '<p><a class="btn" href="/api/pickups/' + escape(item.id) + '/file" download>Скачать накладную</a> <span>' +
-      escape(item.file_name) + '</span></p>' : '<p class="muted">Накладная не приложена.</p>') +
+      escape(item.file_name) + '</span></p>' : '<p class="muted">Накладная не приложена.</p><div class="form-actions">' +
+      button('Прикрепить накладную',{id:'pickup-file-add'}) + '</div><form id="pickup-file-form" hidden>' +
+      '<div class="field"><label for="pickup-existing-attachment">Файл накладной</label>' +
+      '<input class="input file-input" id="pickup-existing-attachment" name="attachment" type="file" required aria-describedby="pickup-file-help">' +
+      '<small id="pickup-file-help" class="muted">До 2,5 МБ. Файл сохранится только в этой заявке.</small></div>' +
+      '<p class="error" role="status" hidden></p><div class="form-actions">' +
+      button('Сохранить накладную',{type:'submit',className:'primary'}) + '</div></form>') +
       (next ? '<div id="pickup-next"><p class="muted">' + next[1] + '</p><div class="form-actions">' +
       button(next[0],{id:'pickup-confirm',className:'primary'}) +
       '</div></div><form id="pickup-collect" hidden>' + stepFields[step]() +
@@ -271,6 +279,28 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
             const saved = await api('/api/pickups/' + item.id + '/price','POST',{price:priceForm.elements.price.value});
             if (dialog.open && priceForm.isConnected) detail(view,{...item,...saved},canManage);
           } catch (error) { displayError(priceForm.querySelector('p.error'),msg(error)); }
+        });
+      };
+    }
+    const waybillForm=dialog.querySelector('#pickup-file-form');
+    if(waybillForm){
+      const input=waybillForm.elements.attachment;
+      dialog.querySelector('#pickup-file-add').onclick=event=>{
+        event.currentTarget.parentElement.hidden=true;
+        waybillForm.hidden=false;
+        input.focus();
+      };
+      waybillForm.onsubmit=event=>{
+        event.preventDefault();
+        const error=waybillForm.querySelector('p.error');
+        displayError(error,'');
+        loading(event.submitter,'Прикрепляем…',async()=>{
+          try {
+            const file=await waybillPayload(input.files[0]);
+            const saved=await api('/api/pickups/'+item.id+'/file','POST',{file});
+            showNotice('Накладная прикреплена к заявке №'+item.number+'.');
+            if(dialog.open&&waybillForm.isConnected) detail(view,{...item,...saved},canManage);
+          } catch(problem){displayError(error,problem?.message||msg(problem));}
         });
       };
     }
