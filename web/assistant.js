@@ -26,6 +26,19 @@ export const assistantPanel=()=>'<dialog id="assistant-panel" class="assistant-p
   '<button class="btn primary" type="submit" aria-label="Искать">'+searchIcon+'</button></div>'+
   '<button type="button" class="btn flat assistant-back">Вернуться к вопросу</button></form></div></dialog>';
 
+// A single in-memory conversation for this document. Never persist it in local
+// storage or cookies, and drop it when the authenticated workspace is left.
+let turns=[];
+let chatContext={};
+let pendingTurn=null;
+let renderCurrent=null;
+export function resetAssistantHistory() {
+  turns=[];
+  chatContext={};
+  pendingTurn=null;
+  renderCurrent=null;
+}
+
 const fold=value=>normalizeProductName(value??'').toLocaleLowerCase('ru').replaceAll('ё','е');
 const clientCode=value=>value.replace(/^0+(?=[0-9])/,'');
 export function bindAssistant(root,api,escape) {
@@ -39,8 +52,6 @@ export function bindAssistant(root,api,escape) {
   const conversation=panel.querySelector('.assistant-conversation');
   const query=form.querySelector('input');
   let generation=0;
-  let chatGeneration=0;
-  let chatContext={};
   function showCatalog(mode,focus=true) {
     form.hidden=!mode; chat.hidden=mode;
     if(!mode) {results.hidden=true;status.textContent='';}
@@ -49,17 +60,13 @@ export function bindAssistant(root,api,escape) {
   launch.onclick=()=>{
     panel.showModal();
     launch.setAttribute('aria-expanded','true');
+    renderChat(true);
   };
   panel.querySelector('.assistant-close').onclick=()=>panel.close();
   panel.querySelector('[data-assistant-find]').onclick=()=>showCatalog(true);
   panel.querySelector('.assistant-back').onclick=()=>showCatalog(false);
   panel.addEventListener('close',()=>{
     generation++;
-    chatGeneration++;
-    chatContext={};
-    conversation.replaceChildren();
-    chat.reset();
-    chat.querySelector('button').disabled=false;
     showCatalog(false,false);
     launch.setAttribute('aria-expanded','false');
     form.reset();
@@ -75,65 +82,78 @@ export function bindAssistant(root,api,escape) {
   const appendText=(host,tag,text)=>{
     const node=document.createElement(tag);node.textContent=text;host.append(node);return node;
   };
+  const send=chat.querySelector('button[type="submit"]');
+  function renderChat(scroll=false) {
+    if(!panel.isConnected) return;
+    send.disabled=Boolean(pendingTurn);
+    conversation.replaceChildren();
+    for(const turn of turns){
+      const entry=document.createElement('section');
+      entry.className='assistant-turn';
+      appendText(entry,'p',turn.question).className='assistant-question';
+      const response=appendText(entry,'div',turn.error||(turn.result?'':'Ищу ответ…'));
+      response.className='assistant-answer';
+      const result=turn.result;
+      if(result){
+        if(result.message) appendText(response,'p',result.message);
+        for(const row of result.rows??[]) {
+          const card=document.createElement('div');card.className='assistant-fact';
+          if(result.kind==='stock') {
+            appendText(card,'strong',row.name);
+            appendText(card,'p',(row.client?'Клиент №'+row.client+' · ':'')+'Остаток: '+(row.stock===null?'не указан':row.stock+' шт.'));
+          } else {
+            appendText(card,'strong','Заявка №'+row.number+': '+row.stage);
+            if(row.collected!==null) appendText(card,'p','Количество при заборе: '+row.collected+(row.unit?' '+row.unit:''));
+          }
+          response.append(card);
+        }
+        if(result.more && !result.hasNext) appendText(response,'p','Показаны первые 5. Уточните товар или артикул.');
+        const choices=result.hasNext?['Показать ещё']:(result.choices??[]);
+        if(turn===turns.at(-1)&&choices.length){
+          const actions=document.createElement('div');actions.className='assistant-replies';
+          for(const label of choices){
+            const chip=appendText(actions,'button',label);
+            chip.type='button';chip.className='btn';
+            chip.onclick=()=>{if(!pendingTurn){question.value=label;chat.requestSubmit();}};
+          }
+          response.append(actions);
+        }
+        for(const article of result.articles??[]) {
+          appendText(response,'p',article.text);
+          const link=appendText(response,'a',article.title);
+          if(['#new','#pickup','#catalog','#clients','#history','#org'].includes(article.href)) link.href=article.href;
+        }
+      }
+      conversation.append(entry);
+    }
+    if(scroll&&panel.open) conversation.lastElementChild?.scrollIntoView({block:'end'});
+  }
+  renderCurrent=renderChat;
+  renderChat();
   chat.onsubmit=async event=>{
     event.preventDefault();
+    if(pendingTurn) return;
     const text=question.value.trim();
     if(!text) {question.focus();return;}
-    const run=++chatGeneration;
-    const button=chat.querySelector('button');
-    button.disabled=true;
-    conversation.querySelectorAll('.assistant-replies').forEach(node=>node.remove());
-    const entry=document.createElement('section');
-    entry.className='assistant-turn';
-    appendText(entry,'p',text).className='assistant-question';
-    const response=appendText(entry,'div','Ищу сведения…');
-    response.className='assistant-answer';
-    conversation.append(entry);
-    while(conversation.children.length>8) conversation.firstElementChild.remove();
+    const turn={question:text};
+    pendingTurn=turn;
+    turns.push(turn);
     question.value='';
-    entry.scrollIntoView({block:'end'});
+    renderCurrent?.(true);
     try {
       const result=await api('/api/assistant/ask','POST',{question:text,context:chatContext});
-      if(!panel.isConnected||!panel.open||run!==chatGeneration) return;
-      response.replaceChildren();
+      if(pendingTurn!==turn) return;
+      turn.result=result;
       if(Object.hasOwn(result,'context')) chatContext=result.context??{};
-      if(result.message) appendText(response,'p',result.message);
-      for(const row of result.rows??[]) {
-        const card=document.createElement('div');card.className='assistant-fact';
-        if(result.kind==='stock') {
-          appendText(card,'strong',row.name);
-          appendText(card,'p',(row.client?'Клиент №'+row.client+' · ':'')+'Остаток: '+(row.stock===null?'не указан':row.stock+' шт.'));
-        } else {
-          appendText(card,'strong','Заявка №'+row.number+': '+row.stage);
-          if(row.collected!==null) appendText(card,'p','Количество при заборе: '+row.collected+(row.unit?' '+row.unit:''));
-        }
-        response.append(card);
-      }
-      if(result.more && !result.hasNext) appendText(response,'p','Показаны первые 5. Уточните товар или артикул.');
-      const choices=result.hasNext?['Показать ещё']:(result.choices??[]);
-      if(choices.length){
-        const actions=document.createElement('div');actions.className='assistant-replies';
-        for(const label of choices){
-          const chip=appendText(actions,'button',label);
-          chip.type='button';chip.className='btn';
-          chip.onclick=()=>{if(!button.disabled){question.value=label;chat.requestSubmit();}};
-        }
-        response.append(actions);
-      }
-      for(const article of result.articles??[]) {
-        appendText(response,'p',article.text);
-        const link=appendText(response,'a',article.title);
-        if(['#new','#pickup','#catalog','#clients','#history','#org'].includes(article.href)) link.href=article.href;
-      }
     } catch (problem) {
-      if(panel.isConnected&&panel.open&&run===chatGeneration){
-        response.textContent=problem?.error||'Не удалось получить ответ. Попробуйте ещё раз.';
-        if(!question.value) question.value=text;
+      if(pendingTurn===turn){
+        turn.error=problem?.error||'Не удалось получить ответ. Попробуйте ещё раз.';
+        if(panel.isConnected&&panel.open&&!question.value) question.value=text;
       }
     } finally {
-      if(run===chatGeneration&&panel.isConnected&&panel.open){
-        button.disabled=false;
-        response.scrollIntoView({block:'nearest'});
+      if(pendingTurn===turn){
+        pendingTurn=null;
+        renderCurrent?.(true);
       }
     }
   };

@@ -2,7 +2,7 @@ import { createPickupView } from './pickup.js';
 import { describeHistory } from '../telegram/client-history.mjs';
 import { historySource } from '../telegram/history-import.mjs';
 import { createCatalog } from './catalog.js';
-import { assistantPanel, bindAssistant } from './assistant.js';
+import { assistantPanel, bindAssistant, resetAssistantHistory } from './assistant.js';
 import { navigationMarkup, bindNavigation } from './navigation.js';
 import { clean, columns, dateText, emptyRow, hasPosition, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
 
@@ -127,6 +127,7 @@ async function loading(control,label,callback) {
 }
 
 function renderAuth(mode='login',token='') {
+  resetAssistantHistory();
   loginFlow=mode;
   document.title='Фулфилмент — вход';
   const password=field('password',mode==='first'||mode==='reset'?'Новый пароль':'Пароль','',{type:'password',max:128,required:true,autocomplete:roleLogin?'off':mode==='login'?'current-password':'new-password'});

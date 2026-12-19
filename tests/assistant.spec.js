@@ -94,6 +94,14 @@ test('chat requests stay on the site and show cited help and factual results',as
   expect(questions).toHaveLength(2);
   await dialog.getByRole('button',{name:'Закрыть ассистента'}).click();
   await launcher.click();
+  await expect(dialog.getByText('Тестовая коробка')).toBeVisible();
+  await page.route('**/api/history',route=>route.fulfill({json:[]}));
+  await dialog.getByRole('link',{name:'История: скачивание PDF'}).click();
+  await expect(page.getByRole('heading',{name:'История',exact:true})).toBeVisible();
+  await launcher.click();
+  await expect(dialog.getByText('Тестовая коробка')).toBeVisible();
+  await page.reload();
+  await launcher.click();
   await expect(dialog.locator('.assistant-conversation')).toBeEmpty();
 });
 
