@@ -38,7 +38,8 @@ export function historyRouter(getDatabase) {
       const {rows:[created]}=await client.query(
         "INSERT INTO pickup_history_chats (chat_id,connection_id,label,consent,display_name) VALUES ($1,$2,$3,'asked',$3) ON CONFLICT DO NOTHING RETURNING consent",
         [chat,'group:'+chat,label]);
-      if (created) return {prompt:true,consent:'asked'};
+      // Group enrollment is quiet; the owner opens it explicitly from /admin.
+      if (created) return {prompt:false,consent:'asked'};
       const {rows:[record]}=await client.query('SELECT consent FROM pickup_history_chats WHERE chat_id=$1 AND connection_id=$2',[chat,'group:'+chat]);
       return record || null;
     });

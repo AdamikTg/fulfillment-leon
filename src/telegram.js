@@ -73,7 +73,10 @@ export function mountTelegram(app, getDatabase) {
       if (!state.chat_id) await client.query('UPDATE telegram_group SET chat_id=$1,title=$2,revision=revision+1 WHERE singleton',[chatId,title]);
       return {allowed:true,primary:!state.chat_id || state.chat_id===chatId};
     });
-    res.json(result);
+    // Older installed bot versions send a full welcome for primary !== false.
+    // Send all approved joins through registration instead; the actual primary
+    // stays in telegram_group and remains visible through /status.
+    res.json(result.allowed ? {allowed:true,primary:false,isPrimary:result.primary} : result);
   });
 
   router.post('/group-left',async(req,res)=>{

@@ -36,7 +36,7 @@ test('PostgreSQL: авторизация, обособленная заявка,
     assert.equal((await request('/group', { ...group, senderId: STAFF }).then(res => res.json())).allowed, false);
     assert.equal((await request('/requests', payload)).status, 403);
     assert.equal((await request('/group', group).then(res => res.json())).allowed, true);
-    assert.deepEqual(await request('/group', { ...group, chatId: '-556' }).then(res => res.json()),{allowed:true,primary:false});
+    assert.deepEqual(await request('/group', { ...group, chatId: '-556' }).then(res => res.json()),{allowed:true,primary:false,isPrimary:false});
     assert.equal((await request('/status').then(res=>res.json())).connected,2);
     assert.equal((await request('/requests', { ...payload, senderId: '333' })).status, 403);
     assert.equal((await request('/requests', { ...payload, order: { ...payload.order, price: '1' } })).status, 400);
