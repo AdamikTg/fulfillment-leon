@@ -61,7 +61,10 @@ test('PostgreSQL: две клиентские группы, согласие в�
     await bot.handle({message:{chat:{id:Number(OWNER),type:'private'},from:{id:Number(OWNER)},text:'/admin'}});
     assert.match(calls.at(-1)[1].text,/Подключено групп: 3/);
     assert.deepEqual(calls.filter(([op])=>op==='leaveChat').map(([,b])=>b.chat_id),[unknown]);
-    assert.equal(calls.filter(([,b])=>b.text?.includes('Это группа вашего клиента?')).length,2);
+    assert.equal(calls.filter(([op,b])=>op==='sendMessage' && b.chat_id<0).length,0);
+    assert.equal(calls.filter(([,b])=>b.text?.includes('Это группа вашего клиента?')).length,0);
+    await click('hist:menu:'+OWNER);
+    assert.ok(calls.at(-1)[1].reply_markup.inline_keyboard.flat().some(b=>b.callback_data==='hist:chat:'+groupA));
     await join(groupA,OWNER,'member','administrator');
     await msg(groupA,'Забрали 3 коробки футболок');
     await msg(groupA,'/zabor');

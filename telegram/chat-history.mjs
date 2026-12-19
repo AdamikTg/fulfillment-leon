@@ -221,12 +221,12 @@ export function createChatHistory({telegram,site,download}) {
     } catch { await send('Действие недоступно или подтверждение устарело. Откройте «Подключённые чаты».',ownerMenu); }
     return true;
   }
-  handle.registerGroup=async group=>{
+  handle.registerGroup=async (group,{notify=true}={})=>{
     const chat=String(group.id);
     const label=(group.title||('Группа '+chat)).replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,160);
     const status=await api('/register-group',chat,{label}).catch(error=>{if(error.code===409)return null;throw error;});
     if (!status || status.consent==='no') return false;
-    if (status.prompt) await send('👥 Это группа вашего клиента? '+label+
+    if (notify && status.prompt) await send('👥 Это группа вашего клиента? '+label+
       '\nЕсли да, выберите карточку и отдельно подтвердите сбор новых сообщений о товаре.',confirm('client',chat)).catch(error=>{
         if(![400,403].includes(error.code))throw error;
       });

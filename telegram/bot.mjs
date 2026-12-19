@@ -22,8 +22,7 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
     .catch(ignoreUnavailableChat);
   const button = (text, callback_data) => ({ text, callback_data });
   const greeting = 'Здравствуйте! Я бот «Фулфилмент». Принимаю заявки на счёт и передаю их на сайт.';
-  const welcome = (chat, joined = false) => send(chat, joined ?
-    greeting + '\n\n' + HELP :
+  const welcome = chat => send(chat,
     greeting + '\n\nЕсли нужна инструкция, нажмите кнопку ниже.',
   [[button('📖 Инструкция', 'instructions')]]);
 
@@ -145,10 +144,9 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
       });
       if (!result.allowed) return leave(chat.id);
       if (result.primary===false && history?.registerGroup) {
-        await history.registerGroup(chat);
-        return;
+        await history.registerGroup(chat,{notify:false});
       }
-      return welcome(chat.id, true);
+      return;
     }
 
     const message = update.message;

@@ -63,8 +63,9 @@ test('группа, роли, подтверждение после записи
   await bot.handle(join(-101, STAFF));
   assert.equal(state, null);
   assert.deepEqual(calls.at(-1), ['leaveChat', { chat_id: -101 }]);
+  const beforeJoin=calls.length;
   await bot.handle(join(-102, OWNER));
-  assert.match(calls.at(-1)[1].text, /^Здравствуйте![\s\S]+Инструкция[\s\S]+\/schet/);
+  assert.deepEqual(calls.slice(beforeJoin).map(([method])=>method),['/group']);
   await bot.handle(join(-103, OWNER));
   assert.equal(state, '-102');
   assert.deepEqual(calls.at(-1), ['leaveChat', { chat_id: -103 }]);
