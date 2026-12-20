@@ -168,6 +168,7 @@ CREATE TABLE IF NOT EXISTS pickup_history_evidence (
 );
 
 ALTER TABLE pickups ADD COLUMN IF NOT EXISTS collected_comment TEXT;
+ALTER TABLE pickups ADD COLUMN IF NOT EXISTS planned_destination TEXT;
 CREATE INDEX IF NOT EXISTS pickups_client_history ON pickups (client_id,number) WHERE number IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS pickup_employee_sessions (

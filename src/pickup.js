@@ -60,21 +60,25 @@ export function mountPickupSite(app, getDatabase) {
     if (!valid(id, uuid) || !valid(clientId, uuid)) return fail(res, 422, 'Выберите клиента.');
     const address = plain(req.body.address, 350);
     const phone = plain(req.body.phone, 45);
+    const destination = plain(req.body.plannedDestination, 350);
+    if (req.body.plannedDestination != null &&
+        (typeof req.body.plannedDestination !== 'string' || (req.body.plannedDestination.trim() && !destination))) return fail(res, 422, 'Укажите место назначения длиной до 350 символов в одну строку.');
     if (!address) return fail(res, 422, 'Укажите место забора.');
     if (!validPhone(phone)) return fail(res, 422, 'Проверьте контактный номер.');
     const decoded=file==null?null:decodeWaybill(file);
     if(file!=null&&!decoded)return fail(res,422,badWaybill);
     const fileName=decoded?.name??null, attachment=decoded?.bytes??null;
-    const params = [id, clientId, address, phone, fileName, attachment];
+    const params = [id, clientId, address, phone, fileName, attachment, destination || null];
     const { rows: [created] } = await req.pickupDb.query(`
-      INSERT INTO pickups (id,client_id,client_name,telegram_id,number,submitted,address,phone,file_name,attachment)
-      SELECT $1,c.id,c.name,p.telegram_id,nextval('pickup_number'),now(),$3,$4,$5,$6
+      INSERT INTO pickups (id,client_id,client_name,telegram_id,number,submitted,address,phone,file_name,attachment,planned_destination)
+      SELECT $1,c.id,c.name,p.telegram_id,nextval('pickup_number'),now(),$3,$4,$5,$6,$7
       FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id WHERE c.id=$2
       ON CONFLICT (id) DO NOTHING RETURNING id,number`, params);
     if (created) return res.status(201).json(created);
     const { rows: [previous] } = await req.pickupDb.query(`
       SELECT id,number FROM pickups WHERE id=$1 AND client_id=$2 AND address=$3 AND phone=$4
       AND file_name IS NOT DISTINCT FROM $5 AND attachment IS NOT DISTINCT FROM $6
+      AND planned_destination IS NOT DISTINCT FROM $7
       AND last_message=0 AND number IS NOT NULL`, params);
     if (!previous) return fail(res, 409, 'Не удалось создать заявку. Проверьте карточку клиента и откройте форму заново.');
     res.json(previous);
@@ -180,7 +184,7 @@ export function mountPickupSite(app, getDatabase) {
         )
         ORDER BY d.created DESC,d.rowid DESC LIMIT $3 OFFSET $4`,[id,client.name,limit+1,page*limit]),
       req.pickupDb.query(`
-        SELECT p.id,p.number,p.submitted,p.address,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,
+        SELECT p.id,p.number,p.submitted,p.address,p.planned_destination,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,
           ${latestStage}, ${stageHistory}
         FROM pickups p WHERE p.client_id=$1 AND p.number IS NOT NULL
         ORDER BY (COALESCE((SELECT max(stage) FROM pickup_stages WHERE pickup_id=p.id),0)<4) DESC,p.number DESC
@@ -212,9 +216,29 @@ export function mountPickupSite(app, getDatabase) {
   router.get('/:id', async (req, res) => {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
     const { rows: [item] } = await req.pickupDb.query(
-      'SELECT ' + fields + ',client_name,price,' + latestStage + ',' + stageHistory + ' FROM pickups p WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
+      'SELECT ' + fields + ',client_name,planned_destination,price,' + latestStage + ',' + stageHistory + ' FROM pickups p WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
     if (!item) return fail(res, 404, 'Заявка не найдена.');
     res.json({ ...item, canSetPrice: req.canManagePickup });
+  });
+  router.post('/:id/destination', async (req, res) => {
+    if (!req.canManagePickup) return fail(res, 403, 'Менять место назначения может только руководство.');
+    const id=req.params.id, value=req.body?.plannedDestination;
+    if (!valid(id, uuid)) return fail(res, 404, 'Заявка не найдена.');
+    const destination=plain(value,350);
+    if (typeof value !== 'string' || (value.trim() && !destination)) {
+      return fail(res, 422, 'Укажите место назначения длиной до 350 символов в одну строку.');
+    }
+    const result=await transaction(req.pickupDb,async client=>{
+      const {rows:[pickup]}=await client.query('SELECT id FROM pickups WHERE id=$1 AND number IS NOT NULL FOR UPDATE',[id]);
+      if (!pickup) return 404;
+      const {rows:[shipped]}=await client.query('SELECT 1 FROM pickup_stages WHERE pickup_id=$1 AND stage=4',[id]);
+      if (shipped) return 409;
+      await client.query('UPDATE pickups SET planned_destination=$2 WHERE id=$1',[id,destination||null]);
+      return 200;
+    });
+    if (result===404) return fail(res,404,'Заявка не найдена.');
+    if (result===409) return fail(res,409,'Заявка уже отгружена. Место назначения не изменилось.');
+    res.json({planned_destination:destination||null});
   });
   router.post('/:id/price', async (req, res) => {
     if (!req.canManagePickup) return fail(res, 403, 'Выставлять цену может только руководство.');

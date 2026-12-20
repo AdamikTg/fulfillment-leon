@@ -11,11 +11,12 @@ const arrow='<svg class="client-stage-arrow" width="16" height="16" viewBox="0 0
 const icon=i=>'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path[i]+'</svg>';
 const stamp=new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
 
-export function renderClientCard(card,{escape:e,download='',page=0}){
+export function renderClientCard(card,{escape:e,download='',page=0,canManage=false}){
   const pickup=card.pickup, waybill=card.waybill;
   const quantity=(qty,unit)=>qty==null||qty===''?'':pickupQuantity(qty)+(unit?' '+unit:'');
   const line=(label,value)=>value?'<div><dt>'+e(label)+'</dt><dd>'+e(value)+'</dd></div>':'';
   const pipeline=pickup?'<div class="client-pickup-ref"><strong>Заявка №'+e(pickup.number)+'</strong>'+(pickup.address?' <span>'+e(pickup.address)+'</span>':'')+'</div>'+
+    (pickup.planned_destination?'<p><strong>Место назначения:</strong> '+e(pickup.planned_destination)+'</p>':'')+
     '<ol class="client-pipeline">'+pickupStages.map((i,position)=>{
       const title=pickupStatuses[i];
       const step=pickup.stages?.find(row=>Number(row.stage)===i), data=step?.data??{}, unit=pickup.unit;
@@ -37,10 +38,14 @@ export function renderClientCard(card,{escape:e,download='',page=0}){
       '</td><td><a class="btn" aria-label="Скачать PDF №'+e(d.number)+'" href="/api/pdf/'+safeId(d.id)+'" download>'+download+' PDF</a></td></tr>').join('')+
     '</tbody></table></div>':'<p class="muted">Документов пока нет.</p>';
   const same=!!pickup&&pickup.id===waybill?.id;
-  return '<section class="client-card-section"><h3>Процесс забора</h3>'+pipeline+'</section>'+
+  return '<section class="client-card-section"><h3>Процесс забора</h3>'+pipeline+
+    (pickup?'<div class="form-actions"><button class="btn" type="button" id="card-open-pickup">Открыть заявку</button>'+
+      (canManage&&pickupDisplayStage(pickup.stage)!==4?'<button class="btn" type="button" id="card-pickup-destination">'+
+        (pickup.planned_destination?'Изменить место назначения':'Указать место назначения')+'</button>':'')+'</div>':'')+'</section>'+
     '<section class="client-card-section"><h3>Накладная</h3>'+
     (waybill?'<div class="client-waybill"><div><strong>'+e(waybill.file_name)+'</strong><div class="muted">'+(same?'Накладная текущей заявки':pickup?'У этой заявки пока нет файла. Ниже ссылка на накладную из другой заявки клиента':'Последняя накладная клиента')+' · заявка №'+e(waybill.number)+'</div></div>'+
       '<a class="btn" href="/api/pickups/'+safeId(waybill.id)+'/file" download>'+download+' Скачать накладную</a></div>':'<p class="muted">Накладная пока не приложена.</p>')+
+    (pickup&&!same&&!pickup.file_name?'<div class="form-actions"><button class="btn" id="card-pickup-file" type="button">Прикрепить накладную к этой заявке</button></div>':'')+
     '</section><section class="client-card-section"><h3>История документов</h3>'+output+
     ((page||card.next!=null)?'<div class="form-actions">'+(page?'<button class="btn" id="card-prev" type="button">Назад</button>':'')+
       (card.next!=null?'<button class="btn" id="card-next" type="button">Следующие</button>':'')+'</div>':'')+'</section>';

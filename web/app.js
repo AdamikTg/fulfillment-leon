@@ -780,14 +780,21 @@ function renderOrg() {
 async function showClientCard(client,page=0){
   openDialog(escape(client.name),'<div class="client-card-meta"><span class="muted">'+
     [client.code?'Клиент №'+escape(client.code):'',escape(client.address)].filter(Boolean).join(' · ')+
-    '</span><div class="form-actions">'+button('Редактировать',{id:'card-edit'})+'</div></div>'+
+    '</span><div class="form-actions">'+button('Редактировать',{id:'card-edit'})+
+    (desk.canManagePickups?button('Добавить забор',{id:'card-add-pickup',className:'primary'}):'')+'</div></div>'+
     '<div id="client-card-content" role="region" aria-label="Данные клиента"><p role="status">Загрузка…</p></div>','client-card-dialog');
   dialog.querySelector('#card-edit').onclick=()=>clientDialog(client);
+  const back=()=>showClientCard(client,page);
+  dialog.querySelector('#card-add-pickup')?.addEventListener('click',()=>pickups.createDialog(null,{client,back}));
   const content=dialog.querySelector('#client-card-content');
   try{
     const card=await api('/api/pickups/clients/'+encodeURIComponent(client.id)+'/card?page='+page);
     if(!content.isConnected||!dialog.open)return;
-    content.innerHTML=renderClientCard(card,{escape,download:icons.download,page});
+    content.innerHTML=renderClientCard(card,{escape,download:icons.download,page,canManage:desk.canManagePickups});
+    const open=panel=>pickups.openDetail(card.pickup.id,{back,panel,canManage:desk.canManagePickups});
+    content.querySelector('#card-open-pickup')?.addEventListener('click',()=>open());
+    content.querySelector('#card-pickup-destination')?.addEventListener('click',()=>open('destination'));
+    content.querySelector('#card-pickup-file')?.addEventListener('click',()=>open('file'));
     content.querySelector('#card-prev')?.addEventListener('click',()=>showClientCard(client,page-1));
     content.querySelector('#card-next')?.addEventListener('click',()=>showClientCard(client,card.next));
   }catch(error){if(content.isConnected)content.textContent=msg(error);}

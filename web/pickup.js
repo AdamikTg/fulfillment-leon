@@ -63,14 +63,19 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       if (canManage && remove) return confirmRemoval(view,remove.dataset.pickupRemove,remove.dataset.number);
       const trigger = event.target.closest('[data-pickup]');
       if (!trigger) return;
-      openDialog('Заявка на забор', '<p id="pickup-loading" role="status">Загрузка…</p>');
-      const pending = dialog.querySelector('#pickup-loading');
-      api('/api/pickups/' + trigger.dataset.pickup).then(item => {
-        if (dialog.open && pending.isConnected) detail(view, item, canManage);
-      }, error => {
-        if (dialog.open && pending.isConnected) displayError(pending, msg(error));
-      });
+      openDetail(trigger.dataset.pickup,{view,canManage});
     };
+  }
+
+  async function openDetail(id,{view,canManage=false,back,panel}={}) {
+    openDialog('Заявка на забор', '<p id="pickup-loading" role="status">Загрузка…</p>');
+    const pending = dialog.querySelector('#pickup-loading');
+    try {
+      const item=await api('/api/pickups/'+encodeURIComponent(id));
+      if (dialog.open && pending.isConnected) detail(view,item,canManage,{back,panel});
+    } catch (error) {
+      if (dialog.open && pending.isConnected) displayError(pending,msg(error));
+    }
   }
 
   async function reviewList(view,page=0) {
@@ -157,9 +162,9 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
     });
   }
 
-  function createDialog(view) {
+  function createDialog(view,{client:lockedClient,back}={}) {
     const clients = getClients();
-    if (!clients.length) {
+    if (!lockedClient && !clients.length) {
       openDialog('Создать заявку', '<p>Сначала добавьте клиента в справочник.</p><a class="btn primary" href="#clients" id="pickup-open-clients">Перейти в клиенты</a>');
       dialog.querySelector('#pickup-open-clients').onclick = () => dialog.close();
       return;
@@ -167,15 +172,20 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
     const options = clients.map(client => '<option value="' + escape(client.id) + '">' +
       escape(client.name + (client.code ? ' · №' + client.code : '')) + '</option>').join('');
     openDialog('Создать заявку на забор', '<form id="pickup-create-form">' +
-      '<div class="field"><label for="pickup-client">Клиент</label><select class="input" id="pickup-client" name="clientId" required>' +
-      '<option value="">Выберите клиента</option>' + options + '</select></div>' +
+      (lockedClient ? '<div class="field"><span>Клиент</span><strong>'+escape(lockedClient.name)+
+        (lockedClient.code?' · №'+escape(lockedClient.code):'')+'</strong></div>' :
+        '<div class="field"><label for="pickup-client">Клиент</label><select class="input" id="pickup-client" name="clientId" required>' +
+        '<option value="">Выберите клиента</option>' + options + '</select></div>') +
       field('address','Место забора','',{required:true,max:350}) +
+      field('plannedDestination','Место назначения (необязательно)','',{max:350,placeholder:'Куда нужно доставить товар'}) +
       field('phone','Контактный номер','',{type:'tel',required:true,max:45,autocomplete:'tel'}) +
       '<div class="field"><label for="pickup-attachment">Накладная (необязательно)</label>' +
       '<input class="input file-input" id="pickup-attachment" name="attachment" type="file" aria-describedby="pickup-attachment-help">' +
       '<small id="pickup-attachment-help" class="muted">До 2,5 МБ.</small></div>' +
       '<p class="error" role="status" hidden></p><div class="form-actions">' +
+      (back?button('Назад к клиенту',{id:'pickup-create-back'}):'') +
       button('Создать заявку',{type:'submit',className:'primary'}) + '</div></form>');
+    dialog.querySelector('#pickup-create-back')?.addEventListener('click',back);
     const form = dialog.querySelector('#pickup-create-form');
     const id = crypto.randomUUID();
     form.onsubmit = event => {
@@ -183,17 +193,19 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       loading(event.submitter,'Создаём…',async () => {
         const error = form.querySelector('p.error');
         displayError(error,'');
-        const { clientId, address, phone, attachment } = Object.fromEntries(new FormData(form));
+        const { clientId, address, phone, plannedDestination, attachment } = Object.fromEntries(new FormData(form));
         if (attachment.name && (!attachment.size || attachment.size > 2_500_000)) {
           displayError(error,'Выберите непустой файл размером до 2,5 МБ.');
           return;
         }
         try {
           const file=attachment.name?await waybillPayload(attachment):undefined;
-          const created = await api('/api/pickups','POST',{id,clientId,address,phone,file});
-          if (form.isConnected && dialog.open) dialog.close();
+          const created = await api('/api/pickups','POST',{id,clientId:lockedClient?.id??clientId,address,phone,plannedDestination,file});
+          if (form.isConnected && dialog.open) {
+            if (back) back(); else dialog.close();
+          }
           showNotice('Заявка №' + created.number + ' создана.');
-          if (view.isConnected) void render(view,true);
+          if (view?.isConnected) void render(view,true);
         } catch (problem) { displayError(error,msg(problem)); }
       });
     };
@@ -216,7 +228,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
     return rows;
   }
 
-  function detail(view, item, canManage) {
+  function detail(view, item, canManage,{back,panel}={}) {
     const step = status(item);
     const next = instructions[step];
     const rows = historyRows(item);
@@ -229,7 +241,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       () => '<p>Забрали: <strong>' + escape(pickupQuantity(item.quantity) + ' ' + item.unit) + '</strong>.</p>' +
         field('quantity','Фактически поступило','',{required:true,max:19}) +
         '<p id="pickup-difference" hidden></p><div id="pickup-reason" hidden>' + field('reason','Причина расхождения (необязательно)','',{max:350}) + '</div>',
-      () => field('destination','Куда отправили','',{required:true,max:350}) + field('tracking','Трек-номер (необязательно)','',{max:120}) +
+      () => field('destination','Куда отправили',item.planned_destination??'',{required:true,max:350}) + field('tracking','Трек-номер (необязательно)','',{max:120}) +
         field('loadedQuantity','Сколько загрузили ('+item.unit+', необязательно)','',{max:19}),
     ];
     const price = item.price == null ? 'Цена не выставлена.' : 'Цена: ' + rubles.format(item.price);
@@ -238,11 +250,18 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       '</div><form id="pickup-price" hidden>' + field('price','Цена, ₽',item.price ?? '',{required:true,max:15}) +
       '<p class="error" role="status" hidden></p><div class="form-actions">' +
       button('Сохранить цену',{type:'submit',className:'primary'}) + '</div></form>' : '';
+    const destinationControls=canManage && step!==4 ? '<div class="form-actions">'+
+      button(item.planned_destination?'Изменить место назначения':'Указать место назначения',{id:'pickup-destination-edit'})+
+      '</div><form id="pickup-destination-form" hidden>'+field('plannedDestination','Место назначения',item.planned_destination??'',{max:350})+
+      '<p class="error" role="status" hidden></p><div class="form-actions">'+
+      button('Сохранить место назначения',{type:'submit',className:'primary'})+'</div></form>' : '';
     openDialog('Заявка №' + escape(item.number),
+      (back?'<div class="form-actions">'+button('Назад к клиенту',{id:'pickup-detail-back'})+'</div>':'')+
       '<dl class="pickup-details"><dt>Клиент</dt><dd>' + escape(item.client_name) +
       '</dd><dt>Место забора</dt><dd>' + escape(item.address) +
+      '</dd><dt>Место назначения</dt><dd>' + escape(item.planned_destination || 'Не указано') +
       '</dd><dt>Контактный номер</dt><dd>' + escape(item.phone) +
-      '</dd><dt>Текущий этап</dt><dd>' + pickupStatuses[step] + '</dd></dl>' + progress +
+      '</dd><dt>Текущий этап</dt><dd>' + pickupStatuses[step] + '</dd></dl>' + destinationControls + progress +
       (received?'<p><strong>Фактическая приёмка</strong> · '+escape(time.format(new Date(received.confirmed)))+' · '+
         escape(pickupQuantity(received.data.quantity)+' '+item.unit)+'</p>':'')+'<p>' + escape(price) + '</p>' + priceControls +
       (item.file_name ? '<p><a class="btn" href="/api/pickups/' + escape(item.id) + '/file" download>Скачать накладную</a> <span>' +
@@ -264,6 +283,29 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         (row.summary ? '<div>' + escape(row.summary) + '</div>' : '') +
         '<div data-stage-delivery="' + row.stage + '" role="status">' + deliveryText(row) + '</div></li>').join('') +
       '</ol></section>');
+    dialog.querySelector('#pickup-detail-back')?.addEventListener('click',back);
+    const destinationForm=dialog.querySelector('#pickup-destination-form');
+    if(destinationForm){
+      const edit=dialog.querySelector('#pickup-destination-edit');
+      edit.onclick=()=>{
+        edit.parentElement.hidden=true;
+        destinationForm.hidden=false;
+        destinationForm.elements.plannedDestination.focus();
+      };
+      destinationForm.onsubmit=event=>{
+        event.preventDefault();
+        const error=destinationForm.querySelector('p.error');
+        displayError(error,'');
+        loading(event.submitter,'Сохраняем…',async()=>{
+          try {
+            const saved=await api('/api/pickups/'+item.id+'/destination','POST',{plannedDestination:destinationForm.elements.plannedDestination.value});
+            showNotice('Место назначения сохранено.');
+            if(dialog.open&&destinationForm.isConnected) detail(view,{...item,...saved},canManage,{back});
+          } catch(problem) {displayError(error,msg(problem));}
+        });
+      };
+      if(panel==='destination')edit.click();
+    }
     const priceForm = dialog.querySelector('#pickup-price');
     if (priceForm) {
       dialog.querySelector('#pickup-price-edit').onclick = event => {
@@ -276,7 +318,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         loading(event.submitter,'Сохранение…',async () => {
           try {
             const saved = await api('/api/pickups/' + item.id + '/price','POST',{price:priceForm.elements.price.value});
-            if (dialog.open && priceForm.isConnected) detail(view,{...item,...saved},canManage);
+            if (dialog.open && priceForm.isConnected) detail(view,{...item,...saved},canManage,{back});
           } catch (error) { displayError(priceForm.querySelector('p.error'),msg(error)); }
         });
       };
@@ -298,11 +340,12 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
             const file=await waybillPayload(input.files[0]);
             const saved=await api('/api/pickups/'+item.id+'/file','POST',{file});
             showNotice('Накладная прикреплена к заявке №'+item.number+'.');
-            if(dialog.open&&waybillForm.isConnected) detail(view,{...item,...saved},canManage);
+            if(dialog.open&&waybillForm.isConnected) detail(view,{...item,...saved},canManage,{back});
           } catch(problem){displayError(error,problem?.message||msg(problem));}
         });
       };
     }
+    if(panel==='file')dialog.querySelector('#pickup-file-add')?.click();
     const timeline = dialog.querySelector('.pickup-history');
     async function refresh() {
       if (!dialog.open || !timeline.isConnected) return;
@@ -314,7 +357,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
           if (state) state.textContent = deliveryText(row);
         }
         if (recent.some(row => pending(row.delivery))) setTimeout(refresh,4000);
-        else if (view.isConnected) void render(view,canManage);
+        else if (view?.isConnected) void render(view,canManage);
       } catch {
         if (timeline.isConnected && dialog.open) setTimeout(refresh,8000);
       }
@@ -348,9 +391,9 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
           await api(path + (step === 0 ? '/collect' : '/stage'),'POST',step === 0 ? data : {...data,stage:pickupNextStage(step)});
           if (dialog.open && form.isConnected) {
             const updated = await api(path);
-            if (dialog.open && form.isConnected) detail(view,updated,canManage);
+            if (dialog.open && form.isConnected) detail(view,updated,canManage,{back});
           }
-          if (view.isConnected) void render(view,canManage);
+          if (view?.isConnected) void render(view,canManage);
         } catch (error) { displayError(form.querySelector('p.error'), msg(error)); }
       });
     };
@@ -397,5 +440,5 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       if (pending.isConnected && dialog.open) displayError(pending,msg(error));
     });
   }
-  return { render, invite, reviewRecord };
+  return { render, invite, reviewRecord, createDialog, openDetail };
 }
