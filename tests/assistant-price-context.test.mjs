@@ -50,3 +50,21 @@ test('price context remains while the user asks a calendar question',async()=>{
   assert.equal(calendar.context,undefined);
   assert.equal((await ask('общая',second.context)).kind,'invoice-form');
 });
+
+test('only missing information shows stage labels, and complete inputs skip the remaining questions',async()=>{
+  const client=await ask('создай счёт');
+  assert.match(client.message,/^Этап 1\/3/);
+  const positions=await ask('26',client.context);
+  assert.match(positions.message,/^Этап 2\/3/);
+  const price=await ask('упаковка 2 шт',positions.context);
+  assert.match(price.message,/^Этап 3\/3/);
+  const ready=await ask('500 ₽ за всё',price.context);
+  assert.equal(ready.kind,'invoice-form');assert.match(ready.message,/500,00/);assert.doesNotMatch(ready.message,/Этап/);
+  const one=await ask('Создай счёт для клиента 26: упаковка 2 шт по 250 ₽');
+  assert.equal(one.kind,'invoice-form');assert.doesNotMatch(one.message,/Этап/);
+  const two=await ask('упаковка 2 шт по 250 ₽',positions.context);
+  assert.equal(two.kind,'invoice-form');assert.doesNotMatch(two.message,/Этап/);
+  const three=await ask('упаковка 2 шт 500р',positions.context);
+  assert.match(three.message,/^Этап 3\/3/);
+  assert.equal((await ask('общая',three.context)).invoice.rows[0].price,'250,00');
+});
