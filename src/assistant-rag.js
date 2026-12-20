@@ -1,3 +1,4 @@
+import { calendarReply } from './assistant-calendar.js';
 import { invoiceStockRow, planInvoice, planInvoiceItems } from './assistant-invoice.js';
 import { MAX_ASSISTANT_HISTORY, MAX_HISTORY_QUESTION, MAX_HISTORY_ANSWER } from './assistant-history.js';
 import { knowledge } from './assistant-knowledge.js';
@@ -535,6 +536,8 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
       if(items)return json(items);
     }
     if(invoice)return json(invoice);
+    const calendar=calendarReply(body.question);
+    if(calendar)return json({kind:'note',message:calendar});
   }
   let plan=isRecall?{kind:'recall'}:planQuestion(body.question,prior);
   const follow=isFollowUp(body.question,recent);

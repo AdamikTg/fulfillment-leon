@@ -18,28 +18,96 @@ const cents=value=>{
   const [whole,fraction='']=stripMoney(value).split(/[,.]/u);
   return BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
 };
+const qToken='(?:[0-9]{1,8}(?:[,.][0-9]{1,6})?|одна|один|одно|две|два|три|четыре|пять|шесть|семь|восемь|девять|десять)';
+const wordQty={одна:'1',один:'1',одно:'1',две:'2',два:'2',три:'3',четыре:'4',пять:'5',шесть:'6',семь:'7',восемь:'8',девять:'9',десять:'10'};
+const toQty=s=>wordQty[s.toLowerCase()]??s;
+const currency='(?:₽|р\\.?|руб(?:лей|ля|ль|\\.)?)';
+const perItem='(?:за (?:штуку|кажд(?:ую|ый|ое)|единицу|одну(?: штуку)?)|за шт\\.?|кажд(?:ая|ый|ое|ую))';
+const totalWord='(?:общая(?: сумма)?|всего|итого|за (?:обе|оба|все))';
+const before=new RegExp('^(.+?)\\s+('+qToken+')\\s+([а-яa-z.]{1,18})$','iu');
+const after=new RegExp('^('+qToken+')\\s+(.+)$','iu');
+function flexibleLine(piece){
+  const per=new RegExp('^(.*?)\\s+(?:по|[×*х])\\s*('+range+')\\s*'+currency+'?$','iu').exec(piece)||
+    new RegExp('^(.*?)\\s*[,—:]?\\s+('+range+')\\s*'+currency+'?\\s+'+perItem+'$','iu').exec(piece);
+  const overall=new RegExp('^(.*?)\\s*[,—:]?\\s+'+totalWord+'\\s+('+range+')\\s*'+currency+'?$','iu').exec(piece)||
+    new RegExp('^(.*?)\\s*[,—:]?\\s+('+range+')\\s*'+currency+'?\\s+'+totalWord+'$','iu').exec(piece);
+  const a=per??overall;
+  if(!a)return null;
+  const prefix=a[1].trim().replace(/[,—:]+$/u,'').trim();
+  const named=before.exec(prefix), qtyFirst=after.exec(prefix);
+  const item=named?{name:named[1],qty:toQty(named[2]),unit:named[3]}:
+    qtyFirst?{name:qtyFirst[2],qty:toQty(qtyFirst[1]),unit:'шт.'}:null;
+  const line=item&&pendingLine({...item,amount:stripMoney(a[2])});
+  return line?priceResolution(line,overall?'total':'unit')?.rows[0]??null:null;
+}
+function checkedRows(rows){
+  const validity=inspectRows(rows);
+  return Object.keys(validity.errors).length===0&&validity.total>0n?{rows,total:validity.total}:null;
+}
 function explicitRows(text,{firstLineOnly=false}={}) {
-  const part=firstLineOnly ? text : text.slice(text.indexOf(':')+1);
-  const fragments=part.split(/[;\r\n]+/u).map(piece=>piece.trim().replace(/[.!?]+$/u,'')).filter(Boolean);
+  const part=firstLineOnly?text:text.slice(text.indexOf(':')+1);
+  const fragments=part.split(/[;\r\n]+|,(?=\s+\p{L})/u).map(piece=>piece.trim().replace(/[.!?]+$/u,'')).filter(Boolean);
   if(!fragments.length||fragments.length>30)return null;
   const rows=[];
   for(const piece of fragments) {
     const row=piece.match(rowPattern);
-    if(!row)return null;
-    rows.push({name:clean(row[1]),qty:row[2],unit:row[3]||'шт.',price:stripMoney(row[4])});
+    if(row)rows.push({name:clean(row[1]),qty:row[2],unit:row[3]||'шт.',price:stripMoney(row[4])});
+    else{
+      const flexible=flexibleLine(piece);
+      if(!flexible)return null;
+      rows.push(flexible);
+    }
   }
-  const validity=inspectRows(rows);
-  return Object.keys(validity.errors).length===0&&validity.total>0n?{rows,total:validity.total}:null;
+  return checkedRows(rows);
+}
+const uncertainPrice=new RegExp('^(.+?)\\s+([0-9]{1,8}(?:[,.][0-9]{1,6})?)\\s+([а-яa-z.]{1,18})\\s+('+range+')\\s*(?:₽|р\\.?|руб(?:лей|ля|ль|\\.)?)?\\s*[.!?]?$','iu');
+const priceChoice=text=>{
+  const label=text.trim().replace(/[.!?]+$/u,'');
+  if(/^(?:(?:это|да|нет)[, ]+)*(?:общая(?: сумма)?(?: за (?:обе|оба|все))?|за (?:обе|оба|все)|всего|итого|сумма за все)$/u.test(label))return 'total';
+  if(/^(?:(?:это|да|нет)[, ]+)*(?:за (?:штуку|одну(?: штуку)?|один|единицу|кажд(?:ую|ый|ое))|цена за (?:одну|штуку|единицу)|за 1(?: шт\.?)?|поштучно)$/u.test(label))return 'unit';
+  return null;
+};
+function pendingLine(value){
+  if(typeof value?.name!=='string'||typeof value.qty!=='string'||typeof value.unit!=='string'||typeof value.amount!=='string')return null;
+  const {name,qty,unit,amount}=value;
+  if(!clean(name)||name.length>240||!/^\d{1,8}(?:[,.]\d{1,6})?$/.test(qty)||Number(qty.replace(',','.'))<=0||
+     !/^[а-яa-z.]{1,18}$/iu.test(unit)||!/^\d{1,10}(?:[,.]\d{1,2})?$/.test(amount)||cents(amount)<=0n)return null;
+  return {name:clean(name),qty,unit,amount};
+}
+function priceResolution(line,choice){
+  const entered=cents(line.amount);
+  const [whole,fraction='']=line.qty.split(/[,.]/u);
+  const scale=10n**BigInt(fraction.length);
+  const quantity=BigInt(whole+fraction);
+  if(choice==='total'&&(entered*scale)%quantity!==0n)return null;
+  const each=choice==='total'?entered*scale/quantity:entered;
+  if(each<=0n)return null;
+  const row={name:line.name,qty:line.qty,unit:line.unit,price:money(each).replace(/\u202f/gu,'')};
+  const verified=inspectRows([row]);
+  return !Object.keys(verified.errors).length&&verified.total>0n?{rows:[row],total:verified.total}:null;
 }
 const pause=(message,client)=>({kind:'note',message,context:{client,awaiting:'invoice-lines'}});
 export async function planInvoice(env,original,normalized,client,prior={}) {
   const starts=build.test(normalized) && !/^(?:(?:а|ну)\s+)?(?:как|где)\s/u.test(normalized) && !/скачать|исправить|удалить|копию|не (?:создавай|делай|выставляй|оформляй|готовь)/u.test(normalized);
   const collecting=prior.awaiting==='invoice-lines';
-  const addingCode=collecting&&/^\s*(?:№|#)?\s*\d{1,10}[!?.\s]*$/u.test(normalized);
-  const rows=starts? (original.includes(':')?explicitRows(original):null):collecting?explicitRows(original,{firstLineOnly:true}):null;
-  if(!starts&&!rows&&!addingCode&&!(collecting&&testWords.test(normalized)&&amountWithCurrency.test(normalized)))return null;
-  const requested=client||(addingCode?normalized.match(/\d+/u)?.[0]:collecting||/(?:этому\s+клиенту|для\s+него|для\s+нее|ему|ей)/u.test(normalized)?prior.client:null);
-  if(!validCode(requested))return pause('Для какого клиента сделать счёт? Напишите его внутренний номер.');
+  const needClient=prior.awaiting==='invoice-client';
+  if((collecting||needClient||prior.awaiting==='invoice-price')&&/^(?:отмена|отмени(?: счет)?|не надо(?: счет)?|передумал(?:а)?)[.!]?$/u.test(normalized))
+    return {kind:'note',message:'Отменил подготовку счёта. Ничего не сохранил.',context:{}};
+  const addingCode=(collecting||needClient)&&/^\s*(?:№|#)?\s*\d{1,10}[!?.\s]*$/u.test(normalized);
+  const pending=prior.awaiting==='invoice-price'?pendingLine(prior.invoiceLine):null;
+  const choice=pending?priceChoice(normalized):null;
+  const inline=starts?original.match(/клиент[а-яё]*\s*(?:№|#|номер)?\s*\d{1,10}\s*[,—]\s*(.+)$/iu)?.[1]:null;
+  const held=needClient&&addingCode&&Array.isArray(prior.invoiceRows)&&prior.invoiceRows.length<=30?checkedRows(prior.invoiceRows):null;
+  const rows=starts? (original.includes(':')?explicitRows(original):inline?explicitRows(inline,{firstLineOnly:true}):null):
+    collecting?explicitRows(original,{firstLineOnly:true}):choice?priceResolution(pending,choice):held;
+  const unclear=collecting&&!rows?original.trim().match(uncertainPrice):null;
+  const proposed=unclear?pendingLine({name:unclear[1],qty:unclear[2],unit:unclear[3],amount:stripMoney(unclear[4])}):null;
+  if(!starts&&!rows&&!addingCode&&!proposed&&!choice&&!(collecting&&testWords.test(normalized)&&amountWithCurrency.test(normalized)))return null;
+  const requested=client||(addingCode?normalized.match(/\d+/u)?.[0]:collecting||choice||/(?:этому\s+клиенту|для\s+него|для\s+нее|ему|ей)/u.test(normalized)?prior.client:null);
+  if(!validCode(requested)){
+    const message='Для какого клиента сделать счёт? Напишите его внутренний номер.';
+    return rows?{kind:'note',message,context:{awaiting:'invoice-client',invoiceRows:rows.rows}}:pause(message);
+  }
   const customer=code(requested);
   if(testWords.test(normalized)) {
     const total=cents((normalized.match(amountPattern)||normalized.match(amountWithCurrency))?.[1]);
@@ -58,8 +126,11 @@ export async function planInvoice(env,original,normalized,client,prior={}) {
     return {kind:'invoice-form',message:'Подготовил тестовый счёт на '+money(total)+' ₽. Использовал по одной штуке из позиций с остатком и распределил сумму между ними. PDF будет с пометкой «Не для оплаты» и не попадёт в историю.',
       invoice:{test:true,clientNumber:customer,rows:testRows},context:{client:customer}};
   }
+  if(proposed)return {kind:'note',message:money(cents(proposed.amount))+' ₽ — за единицу или за все '+proposed.qty+'? Напишите «за штуку» или «общая».',
+    context:{client:customer,awaiting:'invoice-price',invoiceLine:proposed}};
+  if(choice&&!rows)return pause('Общая сумма не делится на это количество до копейки. Напишите цену за единицу: «'+pending.name+' '+pending.qty+' '+pending.unit+' по … ₽».',customer);
   if(!rows)return pause(scheme,customer);
-  const requestedTotal=cents(normalized.match(amountPattern)?.[1]);
+  const requestedTotal=cents(starts&&original.includes(':')?normalized.split(':',1)[0].match(amountPattern)?.[1]:null);
   if(requestedTotal!==null&&rows.total!==requestedTotal)
     return pause('По указанным позициям получается '+money(rows.total)+' ₽, а не '+money(requestedTotal)+' ₽. Проверьте количества или цены.',customer);
   const pg=Boolean(env.VERCEL||env.DATABASE_URL||env.POSTGRES_URL);
