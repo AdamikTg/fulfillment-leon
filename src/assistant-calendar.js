@@ -13,7 +13,7 @@ const day=date=>(date.getUTCDay()+6)%7;
 const cap=s=>s[0].toUpperCase()+s.slice(1);
 const monthPattern=new RegExp('(?:^|\\s)('+[...new Set(names.flat())].join('|')+')(?=\\s|$)','u');
 const datePattern=new RegExp('(?:^|\\s)([0-9]{1,2})\\s+('+gen.join('|')+')(?:\\s+([0-9]{4}))?(?=\\s|$)','u');
-function renderDate(date){return cap(weekdays[day(date)])+', '+fmt.format(date)+'.';}
+function renderDate(date){return cap(weekdays[day(date)])+', '+fmt.format(date).replace(/\.$/u,'')+'.';}
 
 export function calendarReply(question,now=new Date()){
   if(typeof question!=='string')return null;

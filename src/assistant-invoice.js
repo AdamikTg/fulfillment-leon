@@ -136,7 +136,10 @@ export async function planInvoice(env,original,normalized,client,prior={}) {
   const pg=Boolean(env.VERCEL||env.DATABASE_URL||env.POSTGRES_URL);
   const codeExpr=pg?"data::jsonb ->> 'code'":"json_extract(data, '$.code')";
   const {results}=await env.DB.prepare('SELECT id, name, '+codeExpr+' AS code FROM clients').all();
-  const matches=results.filter(item=>code(item.code)===customer);
+  const byCode=results.filter(item=>code(item.code)===customer);
+  // Some existing clients were imported using only a number as the display name.
+  // Never pick a differently numbered card or choose among duplicate matches.
+  const matches=byCode.length?byCode:results.filter(item=>!code(item.code)&&/^\d{1,10}$/u.test(clean(item.name))&&code(item.name)===customer);
   if(matches.length!==1)return pause(matches.length?'Номер №'+customer+' указан у нескольких клиентов. Уточните номер в разделе «Клиенты».':'Не нашёл карточку клиента №'+customer+'. Сверьте номер в разделе «Клиенты».',customer);
   return {kind:'invoice-form',message:'Подготовил счёт на '+money(rows.total)+' ₽. Проверьте позиции и нажмите «Сохранить и скачать PDF».',
     invoice:{test:false,clientNumber:customer,clientId:matches[0].id,rows:rows.rows},context:{client:customer}};
