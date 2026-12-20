@@ -4,6 +4,7 @@ import { activeStaff } from './telegram-staff.js';
 import { operatorRouter } from './operator.js';
 import { historyRouter } from './chat-history.js';
 import { pickupBotRouter } from './pickup.js';
+import { mountTelegramPickupAction } from './telegram-pickup-action.js';
 import { transaction } from './database.js';
 import { MODEL,requestHaiku } from './clodex-haiku.mjs';
 import { pilotIntentTokens } from '../telegram/group-pilot.mjs';
@@ -52,6 +53,7 @@ export function mountTelegram(app, getDatabase) {
   router.use('/operator',operatorRouter(getDatabase));
   router.use('/history',historyRouter(getDatabase));
   router.use(express.json({limit: '24kb'}));
+  mountTelegramPickupAction(router,getDatabase);
 
   // Configuration check only; never calls Clodex or forwards Telegram data.
   router.get('/ai/config', (_req, res) => {

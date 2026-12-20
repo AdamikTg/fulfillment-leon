@@ -67,6 +67,34 @@ export function historyRouter(getDatabase) {
     if (!updated) return gone(res);
     res.json({chat:updated});
   });
+  router.post('/bind-number',async(req,res)=>{
+    const {chat,number:requested}=req.body;
+    const match=plain(requested,24).match(/^(?:(?:№|#|номер\s+)\s*)?(\d{1,10})$/iu);
+    if(!chat.startsWith('-')||!match||!/[1-9]/u.test(match[1]))
+      return res.status(422).json({error:'Введите внутренний номер клиента.'});
+    const number=match[1].replace(/^0+/u,'');
+    const result=await transaction(req.db,async db=>{
+      const {rows:[group]}=await db.query('SELECT active FROM telegram_connected_groups WHERE chat_id=$1 FOR SHARE',[chat]);
+      if(!group?.active)return {status:'inactive'};
+      const {rows:[record]}=await db.query(`
+        SELECT client_id,consent FROM pickup_history_chats
+        WHERE chat_id=$1 AND connection_id=$2 FOR UPDATE`,[chat,'group:'+chat]);
+      if(!record||record.consent==='no')return {status:'inactive'};
+      const query=(condition)=>db.query(`
+        SELECT c.id,c.name FROM clients c WHERE ${condition} ORDER BY c.id LIMIT 2`,[number]);
+      let {rows}=await query("regexp_replace(trim(c.data::jsonb->>'code'), '^0+', '')=$1");
+      if(!rows.length)({rows}=await query(
+        "coalesce(trim(c.data::jsonb->>'code'),'')='' AND trim(c.name) ~ '^[0-9]{1,10}$' AND regexp_replace(trim(c.name), '^0+', '')=$1"));
+      if(rows.length!==1)return {status:rows.length?'ambiguous':'not_found'};
+      const selected=rows[0];
+      if(record.client_id&&record.client_id!==selected.id)return {status:'already_bound'};
+      if(record.consent==='ready'&&record.client_id===selected.id)return {status:'ready',number,name:selected.name};
+      if(!['asked','select','verify'].includes(record.consent))return {status:'inactive'};
+      await db.query("UPDATE pickup_history_chats SET consent='ready',client_id=$2 WHERE chat_id=$1",[chat,selected.id]);
+      return {status:'bound',number,name:selected.name};
+    });
+    res.json(result);
+  });
   router.post('/candidates',async(req,res)=>{
     const {chat,query}=req.body;
     const {rows:[record]}=await req.db.query(

@@ -2,10 +2,14 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createBot } from './bot.mjs';
+import { createGroupPickupAction } from './group-pickup-action.mjs';
 import { createPickupBot } from './pickup.mjs';
 import { createOperator } from './operator.mjs';
 import { createChatHistory } from './chat-history.mjs';
 import { createManagedGroupPilot,makePilotStore } from './group-pilot.mjs';
+import { createGroupEnrollment } from './group-enrollment.mjs';
+import { createGroupCommandMenu } from './group-menu.mjs';
+import { OWNER } from './command.mjs';
 import { pickupFileBytes } from './pickup-fields.mjs';
 
 const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_INTAKE_SECRET: secret, FULFILLMENT_URL, TELEGRAM_STATE_DIR } = process.env;
@@ -80,11 +84,37 @@ async function main() {
   }
   const pickup = createPickupBot({ telegram, site, username, download });
   const operator=createOperator({telegram,site,username});
-  const history=createChatHistory({telegram,site,download});
+  const history=createChatHistory({telegram,site,download,username});
   // The backend switch and the owner's selected group gate all observation.
-  const pilot=createManagedGroupPilot({telegram,site,username,botId,store:makePilotStore(TELEGRAM_STATE_DIR)});
-  const bot = createBot({ telegram, site, username, stats, pickup, operator, history,pilot });
+  const reader=createManagedGroupPilot({telegram,site,username,botId,store:makePilotStore(TELEGRAM_STATE_DIR)});
+  const pickupAction=createGroupPickupAction({telegram,site,username});
+  const pilot={refresh:(...args)=>reader?.refresh(...args),handle:async update=>await pickupAction(update)||Boolean(await reader?.handle(update))};
+  const commandMenu=createGroupCommandMenu({telegram,site});
+  const enrollment=createGroupEnrollment({telegram,site,botId,stateDir:TELEGRAM_STATE_DIR});
+  await enrollment.restore();
+  const bot = createBot({ telegram, site, username, stats, pickup, operator, history,pilot,commandMenu,enrollment });
+  // Menu registration must not delay polling or stop order handling.
+  void commandMenu.restore();
   console.log('Telegram-бот запущен.');
+  // A deployment may optionally provide a one-time operator-approved staff list.
+  void (async()=>{
+    const file=new URL('./staff-seed.json',import.meta.url);
+    const seed=await readFile(file,'utf8').then(JSON.parse,error=>{if(error.code!=='ENOENT')throw error;return null;});
+    if(!seed)return;
+    if(!/^[a-z0-9-]{5,40}$/.test(seed.id)||!Array.isArray(seed.names)||seed.names.length>10||
+      !seed.names.every(n=>typeof n==='string'&&/^[a-z][a-z0-9_]{4,31}$/i.test(n)))throw Error();
+    const done=resolve(TELEGRAM_STATE_DIR,'staff-seed-'+seed.id+'.done');
+    if(await readFile(done,'utf8').then(()=>true,error=>{if(error.code!=='ENOENT')throw error;return false;}))return;
+    const results=[];
+    for(const name of seed.names){
+      const current=await site('/operator/staff-invite',{senderId:OWNER,username:name});
+      if(!current?.active&&!/^[-\w]{32}$/.test(current?.invite||''))throw Error();
+      results.push('@'+name+(current.active?' — доступ активен.':': https://t.me/'+username+'?start=s_'+current.invite));
+    }
+    await telegram('sendMessage',{chat_id:OWNER,text:'Права сотрудников. Передайте каждому только его ссылку (действует 24 часа). После входа будут доступны счета и заборы.\n\n'+results.join('\n')});
+    await writeFile(done,'ok',{mode:0o600});
+    console.log('Результаты выдачи рабочих прав отправлены владельцу.');
+  })().catch(()=>console.warn('Не удалось подготовить или отправить рабочие приглашения.'));
   let offset;
   for (;;) {
     await pilot?.refresh().catch(()=>console.error('Не удалось обновить настройки ИИ-пилота.'));
