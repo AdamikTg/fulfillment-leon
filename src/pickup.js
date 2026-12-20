@@ -63,12 +63,12 @@ export function mountPickupSite(app, getDatabase) {
     const destination = plain(req.body.plannedDestination, 350);
     if (req.body.plannedDestination != null &&
         (typeof req.body.plannedDestination !== 'string' || (req.body.plannedDestination.trim() && !destination))) return fail(res, 422, 'Укажите место назначения длиной до 350 символов в одну строку.');
-    if (!address) return fail(res, 422, 'Укажите место забора.');
-    if (!validPhone(phone)) return fail(res, 422, 'Проверьте контактный номер.');
+    if (req.body.address != null && !address) return fail(res, 422, 'Проверьте место забора.');
+    if (req.body.phone != null && !validPhone(phone)) return fail(res, 422, 'Проверьте контактный номер.');
     const decoded=file==null?null:decodeWaybill(file);
     if(file!=null&&!decoded)return fail(res,422,badWaybill);
     const fileName=decoded?.name??null, attachment=decoded?.bytes??null;
-    const params = [id, clientId, address, phone, fileName, attachment, destination || null];
+    const params = [id, clientId, address || null, phone || null, fileName, attachment, destination || null];
     const { rows: [created] } = await req.pickupDb.query(`
       INSERT INTO pickups (id,client_id,client_name,telegram_id,number,submitted,address,phone,file_name,attachment,planned_destination)
       SELECT $1,c.id,c.name,p.telegram_id,nextval('pickup_number'),now(),$3,$4,$5,$6,$7
@@ -76,7 +76,7 @@ export function mountPickupSite(app, getDatabase) {
       ON CONFLICT (id) DO NOTHING RETURNING id,number`, params);
     if (created) return res.status(201).json(created);
     const { rows: [previous] } = await req.pickupDb.query(`
-      SELECT id,number FROM pickups WHERE id=$1 AND client_id=$2 AND address=$3 AND phone=$4
+      SELECT id,number FROM pickups WHERE id=$1 AND client_id=$2 AND address IS NOT DISTINCT FROM $3 AND phone IS NOT DISTINCT FROM $4
       AND file_name IS NOT DISTINCT FROM $5 AND attachment IS NOT DISTINCT FROM $6
       AND planned_destination IS NOT DISTINCT FROM $7
       AND last_message=0 AND number IS NOT NULL`, params);
