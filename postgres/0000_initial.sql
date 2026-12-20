@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS documents (
   UNIQUE(request_key)
 );
 
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS client_id TEXT;
+CREATE INDEX IF NOT EXISTS documents_client_timeline ON documents (client_id, created DESC, rowid DESC);
+
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   auth_version TEXT NOT NULL,

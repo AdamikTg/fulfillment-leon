@@ -5,7 +5,7 @@ import { authenticate, sessionKey } from './auth.js';
 import { databaseBinding, transaction } from './database.js';
 import { clientHistory,validHistoryPage,pendingHistory,linkHistory } from './client-history.js';
 import { OWNER } from '../telegram/command.mjs';
-import { pickupAmount, pickupFileBytes } from '../telegram/pickup-fields.mjs';
+import { pickupAmount, pickupFileBytes, pickupNextStage } from '../telegram/pickup-fields.mjs';
 
 export const idPattern = /^[1-9]\d{0,14}$/;
 export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -17,9 +17,9 @@ const approved = id => id === OWNER || (process.env.PICKUP_INVITER_TELEGRAM_IDS 
 const fail = (res, status, error) => res.status(status).json({ error });
 const fields = 'id,number,submitted,address,phone,file_name,last_message,collected,quantity,unit,delivery';
 const listing = 'id,number,submitted,address,collected,quantity,unit';
-export const latestStage = "COALESCE((SELECT max(stage) FROM pickup_stages WHERE pickup_id=p.id),CASE WHEN p.collected IS NULL THEN 0 ELSE 1 END) AS stage";
+export const latestStage = "COALESCE((SELECT max(CASE WHEN stage=3 THEN 2 ELSE stage END) FROM pickup_stages WHERE pickup_id=p.id),CASE WHEN p.collected IS NULL THEN 0 ELSE 1 END) AS stage";
 export const stageHistory = `COALESCE((SELECT jsonb_agg(jsonb_build_object('stage',stage,'confirmed',confirmed,'data',data,'delivery',delivery)
-  ORDER BY stage) FROM pickup_stages WHERE pickup_id=p.id),'[]'::jsonb) AS stages`;
+  ORDER BY stage) FROM pickup_stages WHERE pickup_id=p.id AND stage<>3),'[]'::jsonb) AS stages`;
 
 const validPhone = value => /^\+?[\d ()-]+$/.test(value) && /^\d{7,15}$/.test(value.replace(/\D/g, ''));
 export const plain = (value, max) => typeof value === 'string' && value.trim().length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value.trim() : '';
@@ -96,7 +96,7 @@ export function mountPickupSite(app, getDatabase) {
 
   router.get('/', async (req, res) => {
     const { rows } = await req.pickupDb.query(
-      'SELECT ' + listing + ',client_name,delivery,' + latestStage + `,EXISTS(SELECT 1 FROM pickup_stages WHERE pickup_id=p.id AND delivery='failed') AS failed_stage FROM pickups p WHERE number IS NOT NULL ORDER BY number DESC`);
+      'SELECT ' + listing + ',client_name,delivery,' + latestStage + `,EXISTS(SELECT 1 FROM pickup_stages WHERE pickup_id=p.id AND stage<>3 AND delivery='failed') AS failed_stage FROM pickups p WHERE number IS NOT NULL ORDER BY number DESC`);
     res.json(rows);
   });
   router.get('/access', async (req, res) => {
@@ -165,6 +165,35 @@ export function mountPickupSite(app, getDatabase) {
     }
     res.json({ok:true});
   });
+  router.get('/clients/:id/card',async(req,res)=>{
+    const id=req.params.id, page=Number(req.query.page??0);
+    if(!valid(id,uuid)||!Number.isSafeInteger(page)||page<0||page>10000)return fail(res,400,'Неверный запрос.');
+    const {rows:[client]}=await req.pickupDb.query('SELECT id,name FROM clients WHERE id=$1',[id]);
+    if(!client)return fail(res,404,'Клиент не найден.');
+    const limit=25;
+    const [documents,pickups,lastWaybill]=await Promise.all([
+      req.pickupDb.query(`
+        SELECT d.id,d.type,d.number,d.date,d.total,(d.client_id IS NULL) AS legacy
+        FROM documents d WHERE d.client_id=$1 OR (
+          d.client_id IS NULL AND d.client=$2 AND
+          NOT EXISTS (SELECT 1 FROM clients c WHERE c.name=$2 AND c.id<>$1)
+        )
+        ORDER BY d.created DESC,d.rowid DESC LIMIT $3 OFFSET $4`,[id,client.name,limit+1,page*limit]),
+      req.pickupDb.query(`
+        SELECT p.id,p.number,p.submitted,p.address,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,
+          ${latestStage}, ${stageHistory}
+        FROM pickups p WHERE p.client_id=$1 AND p.number IS NOT NULL
+        ORDER BY (COALESCE((SELECT max(stage) FROM pickup_stages WHERE pickup_id=p.id),0)<4) DESC,p.number DESC
+        LIMIT 1`,[id]),
+      req.pickupDb.query(`
+        SELECT id,number,file_name,submitted FROM pickups
+        WHERE client_id=$1 AND number IS NOT NULL AND attachment IS NOT NULL
+        ORDER BY number DESC LIMIT 1`,[id]),
+    ]);
+    const pickup=pickups.rows[0]??null;
+    const waybill=pickup?.file_name?{id:pickup.id,number:pickup.number,file_name:pickup.file_name}:lastWaybill.rows[0]??null;
+    res.json({documents:documents.rows.slice(0,limit),next:documents.rows.length>limit?page+1:null,pickup,waybill});
+  });
   router.get('/clients/:id/history',async (req,res)=>{
     const page=Number(req.query.page ?? 0);
     if (!valid(req.params.id,uuid) || !validHistoryPage(page)) return fail(res,400,'Неверный запрос.');
@@ -225,15 +254,12 @@ export async function collectPickup(req, res) {
 
 export async function advancePickup(req, res) {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
-    const { stage, quantity, reason, work, destination, tracking, loadedQuantity, comment } = req.body ?? {};
+    const { stage, quantity, reason, destination, tracking, loadedQuantity, comment } = req.body ?? {};
     let data;
     if (stage === 2) {
       data = { quantity: pickupAmount(quantity,true), reason: plain(reason,350) };
       if (data.quantity == null) return fail(res, 422, 'Введите фактическое количество на складе.');
       if (reason && !data.reason) return fail(res, 422, 'Укажите причину длиной до 350 символов в одну строку.');
-    } else if (stage === 3) {
-      data = { work: plain(work,350) };
-      if (!data.work) return fail(res, 422, 'Укажите выполненные работы в одну строку.');
     } else if (stage === 4) {
       data = { destination: plain(destination,350), tracking: plain(tracking,120) };
       if (!data.destination || (tracking && !data.tracking)) return fail(res, 422, 'Проверьте место отгрузки и трек-номер.');
@@ -252,7 +278,7 @@ export async function advancePickup(req, res) {
       if (!pickup) return 404;
       const { rows: [previous] } = await client.query(
         'SELECT max(stage) AS stage FROM pickup_stages WHERE pickup_id=$1', [req.params.id]);
-      if (!pickup.collected || stage !== (previous.stage ?? 1) + 1) return 409;
+      if (!pickup.collected || stage !== pickupNextStage(previous.stage ?? 1)) return 409;
       await client.query('INSERT INTO pickup_stages (pickup_id,stage,data,delivery) VALUES ($1,$2,$3,$4)',
         [req.params.id,stage,data,pickup.telegram_id ? 'pending' : null]);
       return 200;
@@ -307,9 +333,9 @@ export function pickupBotRouter(getDatabase) {
       WITH candidate AS (
         SELECT s.pickup_id,s.stage,p.number,p.telegram_id,p.quantity,p.unit
         FROM pickup_stages s JOIN pickups p ON p.id=s.pickup_id
-        WHERE s.delivery='pending' AND p.delivery NOT IN ('pending','sending') AND NOT EXISTS (
+        WHERE s.stage<>3 AND s.delivery='pending' AND p.delivery NOT IN ('pending','sending') AND NOT EXISTS (
           SELECT 1 FROM pickup_stages earlier WHERE earlier.pickup_id=s.pickup_id
-            AND earlier.stage<s.stage AND earlier.delivery IN ('pending','sending'))
+            AND earlier.stage<>3 AND earlier.stage<s.stage AND earlier.delivery IN ('pending','sending'))
         ORDER BY s.confirmed,s.pickup_id,s.stage LIMIT 1 FOR UPDATE OF s SKIP LOCKED
       )
       UPDATE pickup_stages s SET delivery='sending',delivery_at=now() FROM candidate c

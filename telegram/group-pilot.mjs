@@ -84,7 +84,7 @@ export function makePilotStore(dir) {
   };
 }
 
-export function createGroupPilot({chatId,username,botId,telegram,site,store,now=Date.now,owner=OWNER}) {
+export function createGroupPilot({chatId,username,botId,telegram,site,store,now=Date.now,owner=OWNER,onDemand=false}) {
   if(!validPilotId(chatId))return null;
   let cache=null; let state; let lastReply=0;
   let seen=new Set();
@@ -98,9 +98,10 @@ export function createGroupPilot({chatId,username,botId,telegram,site,store,now=
   const send=(msg,text)=>telegram('sendMessage',{chat_id:chatId,text:safeText(text,2400),
     reply_parameters:{message_id:msg.message_id},...(Number.isSafeInteger(msg.message_thread_id)?{message_thread_id:msg.message_thread_id}:{})});
   const safeText=(text,max)=>String(text??'').replace(/[\x00-\x09\x0b-\x1f\x7f]/g,' ').slice(0,max);
+  const requestPilot=body=>site('/ai/pilot',{...body,...(onDemand?{onDemand:true}:{})});
   async function binding(fresh=false) {
     if(!fresh&&cache&&cache.until>now())return cache.value;
-    const r=await site('/ai/pilot',{chatId,mode:'state'}).catch(()=>null);
+    const r=await requestPilot({chatId,mode:'state'}).catch(()=>null);
     const value=r?.active===true&&typeof r.scope==='string'&&uuid.test(r.scope)&&Number.isSafeInteger(r.since)?r:null;
     cache={until:now()+(value?30_000:3_000),value};return value;
   }
@@ -119,13 +120,14 @@ export function createGroupPilot({chatId,username,botId,telegram,site,store,now=
     if(typeof source!=='string'||source.length>1024||!source.trim())return false;
     const text=fold(source.trim());
     const correcting=ruleCommand.test(text);
+    if(onDemand&&!command.test(text))return false;
     const directed=command.test(text)||Boolean(msg.reply_to_message?.from?.id&&String(msg.reply_to_message.from.id)===String(botId))||Boolean(text.match(mention));
     if(text.startsWith('/')&&!correcting&&!directed)return false;
     if((correcting||directed)&&msg.date*1000<now()-cutoffMs)return true;
     if(correcting&&String(msg.from.id)!==String(owner))return true;
     const mapping=await binding(directed||correcting);
     if(!mapping){
-      if(directed||correcting)await send(msg,'ИИ-пилот не включён для этого чата или группа не привязана к клиенту.');
+      if(directed||correcting)await send(msg,onDemand?'Я пока не могу проверить данные. Группа должна быть подключена и привязана к клиенту.':'ИИ не включён для этого чата или группа не привязана к клиенту.');
       return directed||correcting;
     }
     // Never open the pre-pilot archive. Telegram delivers only queued new updates;
@@ -172,7 +174,7 @@ export function createGroupPilot({chatId,username,botId,telegram,site,store,now=
     if(secretOrElsewhere(question)||!sameClient(question,mapping.code)){
       await send(msg,'Я отвечаю только по операциям и товарам клиента этой группы.');return true;
     }
-    if(now()-lastReply<3000)return true;
+    if(now()-lastReply<3000){if(onDemand)await send(msg,'Повторите через пару секунд, я только что проверял данные.');return true;}
     lastReply=now();
     if(/^(?:(?:пожалуйста|надо|нужно|можешь)[, ]+)*(?:поставь\s+задачу|забери|отгрузи|загрузи|упакуй|передай|отправь|добавь|создай|поручи|сделай)(?![а-я])/u.test(question)){
       await send(msg,'Понял, это поручение. Я не создал задачу и не передал её сотрудникам. Если нужно, внесите её в список дел вручную.');
@@ -181,12 +183,12 @@ export function createGroupPilot({chatId,username,botId,telegram,site,store,now=
     const tokens=pilotIntentTokens((question.match(/[а-яa-z]+/gu)??[]).filter(word=>allowedWords.has(word)).slice(0,20));
     let intent=questionType(question);
     if(!intent&&tokens.length){
-      const suggestion=await site('/ai/pilot',{chatId,mode:'route',tokens}).catch(()=>null);
+      const suggestion=await requestPilot({chatId,mode:'route',tokens}).catch(()=>null);
       if(['stock','overview',...pilotTopic].includes(suggestion?.intent))intent=suggestion.intent;
     }
     if(!intent){await send(msg,'Не понял, что проверить. Спросите про остатки, забор или отгрузку этого клиента.');return true;}
     if(intent==='stock'){
-      const records=await site('/ai/pilot',{chatId,mode:'stock',scope:mapping.scope,observations:memory.stocks}).catch(()=>null);
+      const records=await requestPilot({chatId,mode:'stock',scope:mapping.scope,observations:memory.stocks}).catch(()=>null);
       if(records?.active!==true){await send(msg,'Не удалось проверить остатки. Попробуйте позже.');return true;}
       const source=records.source==='google-sheet'?'Google Таблица':'каталог сайта';
       const count=records.total??0;
@@ -207,7 +209,7 @@ export function createGroupPilot({chatId,username,botId,telegram,site,store,now=
       return true;
     }
     const number=question.match(/(?:заявк[а-я]*|забор[а-я]*|№)\s*№?\s*([1-9]\d{0,14})(?!\d)/u)?.[1]??null;
-    const orders=await site('/ai/pilot',{chatId,mode:'pickups',scope:mapping.scope,number}).catch(()=>null);
+    const orders=await requestPilot({chatId,mode:'pickups',scope:mapping.scope,number}).catch(()=>null);
     if(orders?.linked!==true){await send(msg,'Не удалось проверить заявки этой группы.');return true;}
     const live=Array.isArray(orders.orders)?orders.orders.slice(0,3):[];
     const notes=number?[]:memory.facts.filter(item=>item.kind===intent||intent==='overview').slice(-2).reverse();
@@ -230,6 +232,16 @@ export function createManagedGroupPilot({username,botId,telegram,site,store,now=
   const who=fold(username).replace(/[^a-z0-9_]/gu,'');
   if(!who)return null;
   let selected=null, handler=null, fetched=-Infinity;
+  const manual=new Map();
+  function demandHandler(chatId) {
+    if(!manual.has(chatId)){
+      if(manual.size>=128)manual.delete(manual.keys().next().value);
+      const volatile={read:async()=>null,write:async()=>{}};
+      const use=createGroupPilot({chatId,username,botId,telegram,site,store:volatile,now,owner,onDemand:true});
+      if(use)manual.set(chatId,use);
+    }
+    return manual.get(chatId);
+  }
   function setSelected(value) {
     const next=validPilotId(value)?value:null;
     if(next===selected)return;
@@ -254,8 +266,86 @@ export function createManagedGroupPilot({username,botId,telegram,site,store,now=
       }
     } else setSelected(null);
   }
+  const direct=new RegExp('^/ai(?:@'+who+')?(?:\\s|$)','i');
+  const ownerPrivate=(chat,from)=>chat?.type==='private'&&String(chat.id)===String(owner)&&String(from?.id)===String(owner)&&!from?.is_bot;
+  const control=(name,action,id)=>({text:name,callback_data:'ai_admin:'+action+':'+id});
+  const ownerSend=(text,rows=[])=>telegram('sendMessage',{chat_id:String(owner),text,
+    ...(rows.length?{reply_markup:{inline_keyboard:rows}}:{})});
+  const dayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow'});
+  const timeFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
+  async function readyGroups() {
+    const data=await site('/history/list',{chat:String(owner),senderId:String(owner)}).catch(()=>null);
+    if(!data)return null;
+    return (data.chats||[]).filter(row=>validPilotId(String(row.chat_id))&&row.consent==='ready');
+  }
+  async function showOwnerGroups() {
+    await refresh(true);
+    const ready=await readyGroups();
+    if(!ready)return ownerSend('Не удалось получить список групп. Попробуйте позже.');
+    const ordered=ready.sort((a,b)=>Number(String(b.chat_id)===selected)-Number(String(a.chat_id)===selected));
+    const rows=ordered.slice(0,20).map(row=>{
+      const id=String(row.chat_id), label=String(row.label||id).slice(0,36);
+      return [control((id===selected?'Статистика: ':'Выбрать: ')+label,'review',id)];
+    });
+    const details=selected?'Фоновое чтение включено в одной группе. Нажмите на неё, чтобы увидеть статистику.':
+      'Фоновое чтение выключено. Выберите одну согласованную группу. Команда /ai работает отдельно.';
+    return ownerSend(ready.length?details:
+      'Сначала привяжите рабочую группу к клиенту: /admin → «Подключённые чаты». В саму группу вам вступать не нужно.',rows);
+  }
+  async function reviewGroup(chatId,name) {
+    if(selected!==chatId)return ownerSend('Группа: '+name+'\nБот будет читать новые сообщения, которые доставляет Telegram, и сохранять только рабочие факты.',
+      [[control('Включить чтение','on',chatId)]]);
+    const memory=await store.read().catch(()=>null);
+    const rows=memory?.group===chatId&&Array.isArray(memory.processed)?memory.processed.filter(r=>Number.isSafeInteger(r.at)):[];
+    const day=dayFormat.format(new Date(now()));
+    const today=rows.filter(row=>dayFormat.format(new Date(row.at))===day).length;
+    const last=rows.reduce((latest,row)=>Math.max(latest,row.at),0);
+    return ownerSend('Группа: '+name+'\nФоновое чтение включено. Сообщений за сегодня в журнале: '+today+'.'+
+      (last?' Последнее: '+timeFormat.format(new Date(last))+'.':' Пока не подтверждено ни одного сообщения.'),
+      [[control('Обновить статистику','review',chatId)],[control('Отключить чтение','off',chatId)]]);
+  }
   async function handle(update) {
+    const q=update?.callback_query;
+    if(typeof q?.data==='string'&&q.data.startsWith('ai_admin:')){
+      await telegram('answerCallbackQuery',{callback_query_id:q.id}).catch(()=>{});
+      if(!ownerPrivate(q.message?.chat,q.from))return true;
+      const parts=/^ai_admin:(review|on|off):(-[1-9]\d{0,14})$/.exec(q.data);
+      if(!parts)return true;
+      const [,action,chatId]=parts;
+      if(action==='review'||action==='on'){
+        const ready=await readyGroups();
+        const row=ready?.find(group=>String(group.chat_id)===chatId);
+        if(!row){await ownerSend('Эта группа не привязана к клиенту или недоступна.');return true;}
+        await refresh(true);
+        const name=String(row.label||'Рабочая группа').slice(0,70);
+        if(action==='review'||selected===chatId){await reviewGroup(chatId,name);return true;}
+        const config=await site('/ai/pilot-select',{chatId,enabled:true,senderId:String(owner)}).catch(()=>null);
+        if(!config?.ok){
+          await ownerSend(config?.reason==='another'?'Чтение уже включено в другой группе. Сначала отключите его там.':'Не удалось включить чтение. Проверьте привязку группы.');
+          return true;
+        }
+        await refresh(true);
+        if(selected!==chatId){await ownerSend('Не удалось подтвердить, что чтение включено. Проверьте состояние через /ai.');return true;}
+        await reviewGroup(chatId,name);
+        return true;
+      }
+      const config=await site('/ai/pilot-select',{chatId,enabled:false,senderId:String(owner)}).catch(()=>null);
+      if(!config?.ok){await ownerSend('Не удалось выключить память. Проверьте текущий режим через /ai.');return true;}
+      await store.write(null);
+      await refresh(true);
+      await ownerSend('Память группы выключена и очищена. Команда /ai продолжит отвечать по данным сайта.');
+      return true;
+    }
     const msg=update?.message;
+    const isDirect=typeof msg?.text==='string'&&direct.test(msg.text.trim())&&!msg.from?.is_bot&&!msg.sender_chat&&!msg.forward_origin;
+    if(isDirect&&msg.chat?.type==='private') {
+      if(ownerPrivate(msg.chat,msg.from))await showOwnerGroups();
+      else await telegram('sendMessage',{chat_id:msg.chat.id,text:'Спросите /ai в вашей подключённой рабочей группе. В личке я не показываю клиентские данные.'});
+      return true;
+    }
+    if(isDirect&&group(msg)&&String(msg.chat.id)!==selected){
+      return await demandHandler(String(msg.chat.id))?.(update)??false;
+    }
     if(group(msg)&&String(msg.from?.id)===String(owner)&&!msg.from?.is_bot&&!msg.sender_chat&&!msg.forward_origin&&
        Number.isSafeInteger(msg.date)&&msg.date*1000>=now()-cutoffMs&&Number.isSafeInteger(msg.message_id)) {
       const command=String(msg.text??'').trim().match(new RegExp('^/ai_pilot(_off)?(?:@'+who+')?(?:\\s*)$','i'));

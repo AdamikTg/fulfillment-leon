@@ -125,7 +125,7 @@ test('забор от приглашения до уведомления с Post
     assert.match(last().text,/Забрали · 12,5 коробок/);
 
     const setStage = data => web('/'+item.id+'/stage',data);
-    await json(setStage({stage:3,work:'Перескок'}),409);
+    await json(setStage({stage:4,destination:'Перескок'}),409);
     const receivedStage = {stage:2,quantity:'10,5',reason:'Две коробки не поступили'};
     const duplicates = await Promise.all([setStage(receivedStage),setStage(receivedStage)]);
     assert.deepEqual(duplicates.map(response=>response.status).sort(),[200,409]);
@@ -134,21 +134,18 @@ test('забор от приглашения до уведомления с Post
     const previousMessage = calls.length;
     await bot.notify();
     assert.equal(calls.length,previousMessage);
-    await json(setStage({stage:3,work:'Упаковали и промаркировали'}));
-    blocked = true;
-    await assert.rejects(bot.notify(),/blocked/);
-    blocked = false;
+    await json(setStage({stage:3,work:'Этот этап больше не используется'}),422);
     await json(setStage({stage:4,destination:'Учебный склад WB',tracking:'FAKE-104'}));
     await bot.notify();
     assert.match(last().text,/Ваш товар отгрузили[\s\S]*Отгрузили: Учебный склад WB\nТрек-номер: FAKE-104/);
     const completed = await json(web('/'+item.id));
     assert.equal(completed.stage,4);
-    assert.deepEqual(completed.stages.map(step=>step.delivery),['sent','failed','sent']);
+    assert.deepEqual(completed.stages.map(step=>step.delivery),['sent','sent']);
     assert.ok(completed.stages.every(step=>step.confirmed));
     await click(second,'pickup:detail:'+item.id);
     assert.equal(last().text,'Заявка не найдена.');
     await click(first,'pickup:detail:'+item.id);
-    assert.match(last().text,/Отгрузили[\s\S]*Упаковали[\s\S]*FAKE-104/);
+    assert.match(last().text,/Отгрузили[\s\S]*FAKE-104/);
     assert.doesNotMatch(last().text,/Две коробки не поступили/);
     await json(setStage({stage:4,destination:'Повтор'}),409);
     await click(second,'pickup:new');

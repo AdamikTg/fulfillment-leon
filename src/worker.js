@@ -106,10 +106,10 @@ async function issue(path,body,db) {
   const id=crypto.randomUUID();
   const numberKey=BigInt(data.number).toString();
   const result=await db.prepare(`INSERT INTO documents
-    (id, type, number, number_key, date, client, total, pdf, request_key)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM clients WHERE id = ?)
+    (id, type, number, number_key, date, client, total, pdf, request_key, client_id)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM clients WHERE id = ?)
     ON CONFLICT DO NOTHING`).bind(id,data.type,data.number,numberKey,data.date,data.client.name,
-      String(data.total),bytes.buffer,body.requestKey,body.clientId).run();
+      String(data.total),bytes.buffer,body.requestKey,body.clientId,body.clientId).run();
   if(result.meta.changes!==1) {
     const prior=await db.prepare('SELECT * FROM documents WHERE request_key = ?').bind(body.requestKey).first();
     if(prior) return pdfResponse(rowBytes(prior.pdf),filename(prior),await digest(rowBytes(prior.pdf)),true);

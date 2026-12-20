@@ -45,7 +45,7 @@ export async function clientHistory(db,clientId,page=0) {
         concat_ws(' · ',nullif(s.data->>'comment',''),nullif(s.data->>'reason',''),nullif(s.data->>'work',''),
           nullif(s.data->>'destination',''),CASE WHEN nullif(s.data->>'tracking','') IS NOT NULL THEN 'Трек: '||(s.data->>'tracking') END),
         NULL,p.id::text
-      FROM pickups p JOIN pickup_stages s ON s.pickup_id=p.id WHERE p.client_id=$1
+      FROM pickups p JOIN pickup_stages s ON s.pickup_id=p.id WHERE p.client_id=$1 AND s.stage<>3
       UNION ALL
       SELECT number,date,stage,source,quantity,unit,comment,evidence,key
       FROM (${chatRows} AND h.client_id=$1) telegram

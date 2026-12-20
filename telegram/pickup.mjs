@@ -12,7 +12,6 @@ function stageMessage(step, quantity, unit) {
       (Number(data.quantity) === Number(quantity) ? '' : ' из ' + compactQty(quantity)) + '.' +
       (data.reason ? '\nПричина: ' + data.reason : '');
   }
-  if (step.stage === 3) return 'Отметили работы: ' + data.work;
   return 'Отгрузили: ' + data.destination + (data.loadedQuantity ? '\nЗагрузили: ' + compactQty(data.loadedQuantity) + ' ' + unit : '') + (data.tracking ? '\nТрек-номер: ' + data.tracking : '');
 }
 const stageOf = draft => !draft.address ? 'address' : !draft.phone ? 'phone' : !draft.file_name ? 'file' : 'review';
@@ -61,7 +60,7 @@ export function createPickupBot({ telegram, site, username, download }) {
         const { order } = await api('/detail',{telegramId,id});
         const lines = ['Заявка №' + order.number, 'Статус: ' + pickupStatuses[currentStage(order)], 'Место забора: ' + order.address];
         if (order.collected) lines.push('Забрали ' + compactQty(order.quantity) + ' ' + order.unit + '.');
-        for (const step of order.stages) lines.push(stageMessage(step,order.quantity,order.unit));
+        for (const step of order.stages) if(step.stage!==3)lines.push(stageMessage(step,order.quantity,order.unit));
         return send(chat,lines.join('\n'),menu);
       }
       case 'edit':
@@ -145,7 +144,7 @@ export function createPickupBot({ telegram, site, username, download }) {
   }
 
   async function notify() {
-    const titles={2:'📥 Ваш товар приняли на склад',3:'🛠 Работы с вашим товаром завершены',4:'📦 Ваш товар отгрузили'};
+    const titles={2:'📥 Ваш товар приняли на склад',4:'📦 Ваш товар отгрузили'};
     const collected = await api('/notices/next',{});
     if (collected) {
       await deliver('/notices',collected,'✅ Ваш товар забрали\n\nПо заявке №' + collected.number +
@@ -155,6 +154,7 @@ export function createPickupBot({ telegram, site, username, download }) {
       if (error.code === 404) return null;
       throw error;
     });
+    if(next?.stage===3)return api('/stage-notices',{id:next.id,stage:3,delivered:false});
     if (next) await deliver('/stage-notices',next,titles[next.stage]+'\nЗаявка №' + next.number + '\n' +
       stageMessage(next,next.quantity,next.unit));
   }

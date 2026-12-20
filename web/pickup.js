@@ -1,14 +1,13 @@
 import { describeHistory } from '../telegram/client-history.mjs';
-import { pickupAmount, pickupQuantity, pickupStatuses } from '../telegram/pickup-fields.mjs';
+import { pickupAmount, pickupQuantity, pickupStatuses, pickupStages, pickupDisplayStage, pickupNextStage } from '../telegram/pickup-fields.mjs';
 
 const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow' });
 const rubles = new Intl.NumberFormat('ru-RU', { style:'currency', currency:'RUB' });
 const time = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'});
-const status = item => item.stage ?? (item.collected ? 1 : 0);
+const status = item => pickupDisplayStage(item.stage ?? (item.collected ? 1 : 0));
 const instructions = [
   ['Подтвердить забор','Укажите, сколько товара забрали.'],
   ['Принять на склад','Укажите, сколько товара фактически поступило.'],
-  ['Отметить работы','Кратко запишите, что сделали с товаром.'],
   ['Подтвердить отгрузку','Укажите, куда отправили товар, и добавьте трек-номер, если он есть.'],
 ];
 const pending = state => state === 'pending' || state === 'sending';
@@ -207,10 +206,11 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       summary:pickupQuantity(item.quantity) + ' ' + item.unit,
     });
     for (const step of item.stages || []) {
+      if(step.stage===3)continue;
       const data = step.data;
       const summary = step.stage === 2 ? pickupQuantity(data.quantity) + ' из ' + pickupQuantity(item.quantity) +
         ' (' + item.unit + ')' + (data.reason ? '. Причина: ' + data.reason : '') :
-        step.stage === 3 ? data.work : data.destination + (data.loadedQuantity ? ' · Загрузили: ' + pickupQuantity(data.loadedQuantity) + ' ' + item.unit : '') + (data.tracking ? ' · Трек-номер: ' + data.tracking : '');
+        data.destination + (data.loadedQuantity ? ' · Загрузили: ' + pickupQuantity(data.loadedQuantity) + ' ' + item.unit : '') + (data.tracking ? ' · Трек-номер: ' + data.tracking : '');
       rows.push({...step,summary});
     }
     return rows;
@@ -221,15 +221,14 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
     const next = instructions[step];
     const rows = historyRows(item);
     const received=rows.find(row=>row.stage===2);
-    const progress='<ol class="pickup-progress" aria-label="Стадии заявки">'+pickupStatuses.map((label,index)=>
-      '<li'+(index===step?' aria-current="step"':'')+'>'+label+(index===step?' <small>Текущий этап</small>':'')+'</li>').join('')+'</ol>';
+    const progress='<ol class="pickup-progress" aria-label="Стадии заявки">'+pickupStages.map(index=>
+      '<li'+(index===step?' aria-current="step"':'')+'>'+pickupStatuses[index]+(index===step?' <small>Текущий этап</small>':'')+'</li>').join('')+'</ol>';
     const stepFields = [
       () => field('quantity','Фактическое количество','',{required:true,max:19}) +
         field('unit','Единица измерения','шт.',{required:true,max:28}),
       () => '<p>Забрали: <strong>' + escape(pickupQuantity(item.quantity) + ' ' + item.unit) + '</strong>.</p>' +
         field('quantity','Фактически поступило','',{required:true,max:19}) +
         '<p id="pickup-difference" hidden></p><div id="pickup-reason" hidden>' + field('reason','Причина расхождения (необязательно)','',{max:350}) + '</div>',
-      () => field('work','Что сделали','',{required:true,max:350,placeholder:'Например, упаковали и промаркировали'}),
       () => field('destination','Куда отправили','',{required:true,max:350}) + field('tracking','Трек-номер (необязательно)','',{max:120}) +
         field('loadedQuantity','Сколько загрузили ('+item.unit+', необязательно)','',{max:19}),
     ];
@@ -346,7 +345,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         try {
           const data = Object.fromEntries(new FormData(form));
           const path = '/api/pickups/' + item.id;
-          await api(path + (step === 0 ? '/collect' : '/stage'),'POST',step === 0 ? data : {...data,stage:step+1});
+          await api(path + (step === 0 ? '/collect' : '/stage'),'POST',step === 0 ? data : {...data,stage:pickupNextStage(step)});
           if (dialog.open && form.isConnected) {
             const updated = await api(path);
             if (dialog.open && form.isConnected) detail(view,updated,canManage);

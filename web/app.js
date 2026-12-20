@@ -1,4 +1,5 @@
 import { createPickupView } from './pickup.js';
+import { renderClientCard } from './client-card.js';
 import { describeHistory } from '../telegram/client-history.mjs';
 import { historySource } from '../telegram/history-import.mjs';
 import { createCatalog } from './catalog.js';
@@ -18,6 +19,7 @@ const routeFromHash=()=>{
 };
 const escape = value => String(value ?? '').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 const icons={
+  client:'<span class="client-profile-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.15"/><path d="M5.25 19v-1.1a4.6 4.6 0 0 1 4.6-4.6h4.3a4.6 4.6 0 0 1 4.6 4.6V19"/></svg></span>',
   download:'<svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M2.5 10.5v3h11v-3"/></svg>',
   close:'<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><path d="m4 4 8 8m0-8-8 8"/></svg>',
   down:'<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>',
@@ -661,10 +663,10 @@ function clientDialog(item,fromEditor=false) {
   dialog.querySelector('#client-name').focus();
 }
 
-async function showClientHistory(client,page=0) {
+async function showClientHistory(client,page=0,back=()=>clientDialog(client)) {
   openDialog('История клиента','<p>'+escape(client.name)+'</p><div id="client-history-content" role="region" aria-label="Записи истории">Загрузка…</div>'+
     '<div class="form-actions">'+button('К карточке',{id:'history-back'})+'</div>');
-  dialog.querySelector('#history-back').onclick=()=>clientDialog(client);
+  dialog.querySelector('#history-back').onclick=back;
   const content=dialog.querySelector('#client-history-content');
   try {
     const history=await api('/api/pickups/clients/'+encodeURIComponent(client.id)+'/history?page='+page);
@@ -680,9 +682,9 @@ async function showClientHistory(client,page=0) {
       '<div class="form-actions">'+(page?button('Предыдущие',{id:'history-prev'}):'')+
       (history.next!==null?button('Следующие',{id:'history-next'}):'')+'</div>';
     history.entries.forEach((entry,index)=>content.querySelector('#check-history-'+index)?.addEventListener('click',
-      ()=>pickups.reviewRecord(entry,client.id,()=>showClientHistory(client,page))));
-    content.querySelector('#history-prev')?.addEventListener('click',()=>showClientHistory(client,page-1));
-    content.querySelector('#history-next')?.addEventListener('click',()=>showClientHistory(client,history.next));
+      ()=>pickups.reviewRecord(entry,client.id,()=>showClientHistory(client,page,back))));
+    content.querySelector('#history-prev')?.addEventListener('click',()=>showClientHistory(client,page-1,back));
+    content.querySelector('#history-next')?.addEventListener('click',()=>showClientHistory(client,history.next,back));
   } catch(error) {
     if(content.isConnected) content.textContent=msg(error);
   }
@@ -775,6 +777,21 @@ function renderOrg() {
     });
   };
 }
+async function showClientCard(client,page=0){
+  openDialog(escape(client.name),'<div class="client-card-meta"><span class="muted">'+
+    [client.code?'Клиент №'+escape(client.code):'',escape(client.address)].filter(Boolean).join(' · ')+
+    '</span><div class="form-actions">'+button('Редактировать',{id:'card-edit'})+'</div></div>'+
+    '<div id="client-card-content" role="region" aria-label="Данные клиента"><p role="status">Загрузка…</p></div>','client-card-dialog');
+  dialog.querySelector('#card-edit').onclick=()=>clientDialog(client);
+  const content=dialog.querySelector('#client-card-content');
+  try{
+    const card=await api('/api/pickups/clients/'+encodeURIComponent(client.id)+'/card?page='+page);
+    if(!content.isConnected||!dialog.open)return;
+    content.innerHTML=renderClientCard(card,{escape,download:icons.download,page});
+    content.querySelector('#card-prev')?.addEventListener('click',()=>showClientCard(client,page-1));
+    content.querySelector('#card-next')?.addEventListener('click',()=>showClientCard(client,card.next));
+  }catch(error){if(content.isConnected)content.textContent=msg(error);}
+}
 function renderClients() {
   const view=document.querySelector('#view');
   view.innerHTML='<section class="subpage" aria-label="Список клиентов"><div class="list-toolbar">'+
@@ -786,7 +803,7 @@ function renderClients() {
   function filter() {
     const query=input.value.trim().toLocaleLowerCase('ru');
     const clients=desk.clients.filter(item=>[item.name,item.code].join(' ').toLocaleLowerCase('ru').includes(query));
-    body.innerHTML=clients.length?clients.map(item=>'<tr><td>'+escape(item.name)+(item.demo?' <small class="muted">· Пример</small>':'')+
+    body.innerHTML=clients.length?clients.map(item=>'<tr data-client-card="'+escape(item.id)+'"><td><button class="client-card-link" type="button">'+icons.client+escape(item.name)+'</button>'+(item.demo?' <small class="muted">· Пример</small>':'')+
       '</td><td class="num">'+escape(item.code || '—')+
       '</td><td><div class="client-row-actions"><button type="button" class="btn" data-edit="'+item.id+'">Редактировать</button>'+
       clientRemoveButton(item,true)+'</div></td></tr>').join(''):
@@ -801,7 +818,12 @@ function renderClients() {
       return;
     }
     const control=event.target.closest('button[data-edit]');
-    if(control) clientDialog(desk.clients.find(item=>item.id===control.dataset.edit));
+    if(control) {clientDialog(desk.clients.find(item=>item.id===control.dataset.edit));return;}
+    const row=event.target.closest('[data-client-card]');
+    if(row){
+      const client=desk.clients.find(item=>item.id===row.dataset.clientCard);
+      if(client)void showClientCard(client);
+    }
   };
   document.querySelector('#new-client').onclick=()=>clientDialog();
   filter();

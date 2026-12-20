@@ -185,11 +185,12 @@ test('рабочий доступ и импорт двух отказов, ст�
     await assert.rejects(site('/pickups/detail',{telegramId:other,id:pickup}),{code:403});
     const stageUpdate=await fetch(origin+'/api/pickups/'+pickup+'/stage',{method:'POST',headers:managerHeaders,
       body:JSON.stringify({stage:3,work:'Учебная маркировка'})});
-    assert.equal(stageUpdate.status,200);
+    assert.equal(stageUpdate.status,422);
     await bot(press(employee,'work:open:'+pickup));
-    assert.match(last().text,/Работы выполнены/);
+    assert.match(last().text,/Приняли на склад/);
+    assert.ok(last().reply_markup.inline_keyboard.flat().some(row=>/Подтвердить отгрузку/.test(row.text)));
     const refreshed=await fetch(origin+'/api/pickups/clients/'+client+'/history',{headers:managerHeaders});
-    assert.ok((await refreshed.json()).entries.some(entry=>entry.stage===3&&entry.comment==='Учебная маркировка'));
+    assert.ok(!(await refreshed.json()).entries.some(entry=>entry.stage===3));
     await bot(press(employee,'work:logout'));
     assert.equal((await host('/access',employee)).allowed,false);
     assert.ok(calls.filter(x=>x.method==='sendMessage').every(x=>!x.business_connection_id));

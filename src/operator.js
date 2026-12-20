@@ -93,7 +93,7 @@ export function operatorRouter(getDatabase) {
     const {stage,before=null} = req.body;
     if (![0,1,2,3,4].includes(stage) || (before !== null && !valid(before,idPattern))) return res.sendStatus(400);
     const {rows} = await req.pickupDb.query(
-      'SELECT * FROM ('+page+') items WHERE stage=$1 AND ($2::bigint IS NULL OR number<$2) ORDER BY number DESC LIMIT 9',[stage,before]);
+      'SELECT * FROM ('+page+') items WHERE stage=$1 AND ($2::bigint IS NULL OR number<$2) ORDER BY number DESC LIMIT 9',[stage===3?2:stage,before]);
     res.json({orders:rows.slice(0,8),before:rows.length>8 ? rows[7].number : null});
   });
   router.post('/detail',async (req,res) => {

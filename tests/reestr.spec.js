@@ -730,7 +730,7 @@ test('забор в мобильном меню и карточка подтве
   const detail=page.getByRole('dialog',{name:'Заявка №43'});
   await expect(detail.getByText('+7 000 000-00-00')).toBeVisible();
   const progress=detail.getByRole('list',{name:'Стадии заявки'});
-  await expect(progress.getByRole('listitem')).toHaveCount(5);
+  await expect(progress.getByRole('listitem')).toHaveCount(4);
   await expect(progress.locator('[aria-current="step"]')).toContainText('Принята');
   await expect(detail.getByRole('link',{name:'Скачать накладную'})).toHaveAttribute('href','/api/pickups/'+request.id+'/file');
   await detail.getByRole('button',{name:'Подтвердить забор'}).click();
