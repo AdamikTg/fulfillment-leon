@@ -169,6 +169,13 @@ CREATE TABLE IF NOT EXISTS pickup_history_evidence (
 
 ALTER TABLE pickups ADD COLUMN IF NOT EXISTS collected_comment TEXT;
 ALTER TABLE pickups ADD COLUMN IF NOT EXISTS planned_destination TEXT;
+CREATE TABLE IF NOT EXISTS pickup_waybill_revisions (
+  pickup_id UUID NOT NULL REFERENCES pickups(id) ON DELETE CASCADE,
+  revision BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  file_name TEXT NOT NULL,
+  attachment BYTEA NOT NULL,
+  replaced_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE INDEX IF NOT EXISTS pickups_client_history ON pickups (client_id,number) WHERE number IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS pickup_employee_sessions (

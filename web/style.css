@@ -429,6 +429,10 @@ dialog.client-card-dialog {width:min(1020px,calc(100% - 24px))}
 .client-card-section {padding:17px 0;border-top:1px solid var(--rule)}
 .client-card-section:last-child {padding-bottom:0}
 .client-card-section h3 {margin:0 0 12px;font-size:1.04rem}
+.client-card-section-head {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}
+.client-card-section-head h3 {margin:0}
+.client-card-editor {padding:12px 0;margin-bottom:12px;border-bottom:1px solid var(--rule)}
+.client-card-editor > :first-child {margin-top:0}
 .client-card-section .client-pickup-ref {margin:0 0 12px;font-size:.86rem}
 .client-pickup-ref span {margin-inline-start:.6em;color:var(--muted)}
 .client-waybill {background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:12px;overflow-wrap:anywhere}

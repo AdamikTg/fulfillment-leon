@@ -1,4 +1,4 @@
-import { createPickupView } from './pickup.js';
+import { createPickupView, waybillPayload } from './pickup.js';
 import { renderClientCard } from './client-card.js';
 import { describeHistory } from '../telegram/client-history.mjs';
 import { historySource } from '../telegram/history-import.mjs';
@@ -780,24 +780,87 @@ function renderOrg() {
 async function showClientCard(client,page=0){
   openDialog(escape(client.name),'<div class="client-card-meta"><span class="muted">'+
     [client.code?'Клиент №'+escape(client.code):'',escape(client.address)].filter(Boolean).join(' · ')+
-    '</span><div class="form-actions">'+button('Редактировать',{id:'card-edit'})+
-    (desk.canManagePickups?button('Добавить забор',{id:'card-add-pickup',className:'primary'}):'')+'</div></div>'+
+    '</span><div class="form-actions">'+button('Редактировать',{id:'card-edit'})+'</div></div>'+
     '<div id="client-card-content" role="region" aria-label="Данные клиента"><p role="status">Загрузка…</p></div>','client-card-dialog');
   dialog.querySelector('#card-edit').onclick=()=>clientDialog(client);
   const back=()=>showClientCard(client,page);
-  dialog.querySelector('#card-add-pickup')?.addEventListener('click',()=>pickups.createDialog(null,{client,back}));
   const content=dialog.querySelector('#client-card-content');
   try{
     const card=await api('/api/pickups/clients/'+encodeURIComponent(client.id)+'/card?page='+page);
     if(!content.isConnected||!dialog.open)return;
     content.innerHTML=renderClientCard(card,{escape,download:icons.download,page,canManage:desk.canManagePickups});
-    const open=panel=>pickups.openDetail(card.pickup.id,{back,panel,canManage:desk.canManagePickups});
-    content.querySelector('#card-open-pickup')?.addEventListener('click',()=>open());
-    content.querySelector('#card-pickup-destination')?.addEventListener('click',()=>open('destination'));
-    content.querySelector('#card-pickup-file')?.addEventListener('click',()=>open('file'));
+    content.querySelector('#card-open-pickup')?.addEventListener('click',()=>pickups.openDetail(card.pickup.id,{back,canManage:desk.canManagePickups}));
+    bindClientCardEditors(content,card,client,back);
     content.querySelector('#card-prev')?.addEventListener('click',()=>showClientCard(client,page-1));
     content.querySelector('#card-next')?.addEventListener('click',()=>showClientCard(client,card.next));
   }catch(error){if(content.isConnected)content.textContent=msg(error);}
+}
+function bindClientCardEditors(root,card,client,back) {
+  const pickup=card.pickup, replacing=!!pickup?.file_name;
+  const pickupTrigger=root.querySelector('#card-edit-pickup'), waybillTrigger=root.querySelector('#card-edit-waybill');
+  const pickupSlot=root.querySelector('#card-pickup-editor'), waybillSlot=root.querySelector('#card-waybill-editor');
+  const attachment=required=>'<div class="field"><label for="card-waybill-input">Файл накладной'+
+    (required?'':' (необязательно)')+'</label><input class="input file-input" id="card-waybill-input" type="file" name="attachment" '+
+    (required?'required ':'')+'aria-describedby="card-waybill-help"><small class="muted" id="card-waybill-help">До 2,5 МБ.</small></div>';
+  function closeEditor(trigger){
+    for(const slot of [pickupSlot,waybillSlot])slot.replaceChildren();
+    for(const side of [pickupTrigger,waybillTrigger])side?.setAttribute('aria-expanded','false');
+    trigger?.focus();
+  }
+  function editor(trigger,slot,fields,label,save){
+    if(root.querySelector('form[aria-busy="true"]'))return;
+    if(trigger.getAttribute('aria-expanded')==='true'){closeEditor(trigger);return;}
+    closeEditor();
+    trigger.setAttribute('aria-expanded','true');
+    slot.innerHTML='<form class="client-card-editor">'+fields+'<p class="error" role="status" hidden></p>'+
+      '<div class="form-actions">'+button('Отмена',{id:'card-editor-cancel'})+button(label,{type:'submit',className:'primary'})+'</div></form>';
+    const form=slot.querySelector('form'), cancel=form.querySelector('#card-editor-cancel');
+    cancel.onclick=()=>closeEditor(trigger);
+    form.onsubmit=event=>{
+      event.preventDefault();
+      if(form.getAttribute('aria-busy')==='true')return;
+      form.setAttribute('aria-busy','true');
+      cancel.disabled=true;
+      loading(event.submitter,'Сохраняем…',async()=>{
+        const error=form.querySelector('p.error');displayError(error,'');
+        try {
+          const message=await save(form);
+          showNotice(message);
+          if(root.isConnected&&dialog.open)back();
+        } catch(problem) {displayError(error,problem?.error||problem?.message||msg(problem));}
+        finally {form.removeAttribute('aria-busy');cancel.disabled=false;}
+      });
+    };
+    form.querySelector('input')?.focus();
+  }
+  function pickupForm(trigger,slot,withWaybill){
+    const fromStart=!pickup||!pickup.collected;
+    const details=(fromStart?
+      field('address','Место забора',pickup?.address??'',{required:true,max:350,prefix:'card-'})+
+      field('phone','Контактный номер',pickup?.phone??'',{type:'tel',required:true,max:45,autocomplete:'tel',prefix:'card-'}) :'')+
+      field('plannedDestination','Место назначения',pickup?.planned_destination??'',{max:350,prefix:'card-'});
+    const id=pickup?.id??crypto.randomUUID();
+    editor(trigger,slot,(withWaybill?'<p class="muted">У клиента ещё нет забора. Заполните данные заявки, чтобы прикрепить к ней накладную.</p>':'')+
+      details+(!pickup?attachment(withWaybill):''),pickup?'Сохранить забор':'Создать забор',async form=>{
+      const {attachment:file,...data}=Object.fromEntries(new FormData(form));
+      if(pickup){
+        await api('/api/pickups/'+encodeURIComponent(id)+'/details','POST',data);
+        return 'Данные забора сохранены.';
+      }
+      const result=await api('/api/pickups','POST',{...data,id,clientId:client.id,file:file?.name?await waybillPayload(file):undefined});
+      return 'Заявка №'+result.number+' создана.';
+    });
+  }
+  if(pickupTrigger)pickupTrigger.onclick=()=>pickupForm(pickupTrigger,pickupSlot,false);
+  if(waybillTrigger)waybillTrigger.onclick=()=>{
+    if(!pickup)return pickupForm(waybillTrigger,waybillSlot,true);
+    editor(waybillTrigger,waybillSlot,(replacing?'<p class="muted">Новый файл станет текущей накладной этой заявки.</p>':'')+
+      attachment(true),replacing?'Заменить накладную':'Сохранить накладную',async form=>{
+      const file=await waybillPayload(form.elements.attachment.files[0]);
+      await api('/api/pickups/'+encodeURIComponent(pickup.id)+'/file'+(replacing?'/replace':''),'POST',{file});
+      return replacing?'Накладная заменена.':'Накладная прикреплена.';
+    });
+  };
 }
 function renderClients() {
   const view=document.querySelector('#view');

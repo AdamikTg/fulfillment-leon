@@ -96,6 +96,29 @@ export function mountPickupSite(app, getDatabase) {
     if(!existing)return fail(res,404,'Заявка не найдена.');
     return fail(res,409,'В заявке уже есть накладная. Обновите карточку.');
   });
+  router.post('/:id/file/replace', (req,res,next)=>{
+    if(!req.canManagePickup)return fail(res,403,'Заменять накладные может только руководство.');
+    next();
+  }, json({limit:'3900kb'}),async(req,res)=>{
+    const id=req.params.id;
+    if(!valid(id,uuid))return fail(res,404,'Заявка не найдена.');
+    const file=decodeWaybill(req.body?.file);
+    if(!file)return fail(res,422,badWaybill);
+    const outcome=await transaction(req.pickupDb,async client=>{
+      const {rows:[current]}=await client.query(
+        'SELECT file_name,attachment FROM pickups WHERE id=$1 AND number IS NOT NULL FOR UPDATE',[id]);
+      if(!current)return 404;
+      if(!current.attachment||!current.file_name)return 409;
+      if(current.file_name===file.name&&Buffer.from(current.attachment).equals(file.bytes))return 200;
+      await client.query('INSERT INTO pickup_waybill_revisions(pickup_id,file_name,attachment) VALUES ($1,$2,$3)',
+        [id,current.file_name,current.attachment]);
+      await client.query('UPDATE pickups SET file_name=$2,attachment=$3 WHERE id=$1',[id,file.name,file.bytes]);
+      return 200;
+    });
+    if(outcome===404)return fail(res,404,'Заявка не найдена.');
+    if(outcome===409)return fail(res,409,'В заявке пока нет накладной. Обновите карточку.');
+    res.json({file_name:file.name});
+  });
   router.use(json({ limit: '4kb' }));
 
   router.get('/', async (req, res) => {
@@ -184,7 +207,7 @@ export function mountPickupSite(app, getDatabase) {
         )
         ORDER BY d.created DESC,d.rowid DESC LIMIT $3 OFFSET $4`,[id,client.name,limit+1,page*limit]),
       req.pickupDb.query(`
-        SELECT p.id,p.number,p.submitted,p.address,p.planned_destination,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,
+        SELECT p.id,p.number,p.submitted,p.address,p.phone,p.planned_destination,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,
           ${latestStage}, ${stageHistory}
         FROM pickups p WHERE p.client_id=$1 AND p.number IS NOT NULL
         ORDER BY (COALESCE((SELECT max(stage) FROM pickup_stages WHERE pickup_id=p.id),0)<4) DESC,p.number DESC
@@ -219,6 +242,28 @@ export function mountPickupSite(app, getDatabase) {
       'SELECT ' + fields + ',client_name,planned_destination,price,' + latestStage + ',' + stageHistory + ' FROM pickups p WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
     if (!item) return fail(res, 404, 'Заявка не найдена.');
     res.json({ ...item, canSetPrice: req.canManagePickup });
+  });
+  router.post('/:id/details', async(req,res)=>{
+    if(!req.canManagePickup)return fail(res,403,'Изменять заявку может только руководство.');
+    const id=req.params.id;
+    if(!valid(id,uuid))return fail(res,404,'Заявка не найдена.');
+    const {address:rawAddress,phone:rawPhone,plannedDestination:value}=req.body??{};
+    const changePickup=rawAddress!==undefined||rawPhone!==undefined;
+    const address=plain(rawAddress,350),phone=plain(rawPhone,45),destination=plain(value,350);
+    if(changePickup&&(!address||!validPhone(phone)))return fail(res,422,'Проверьте место забора и контактный номер.');
+    if(typeof value!=='string'||(value.trim()&&!destination))return fail(res,422,'Место назначения должно быть в одну строку, до 350 символов.');
+    const outcome=await transaction(req.pickupDb,async client=>{
+      const {rows:[pickup]}=await client.query('SELECT collected FROM pickups WHERE id=$1 AND number IS NOT NULL FOR UPDATE',[id]);
+      if(!pickup)return 404;
+      const {rows:[shipped]}=await client.query('SELECT 1 FROM pickup_stages WHERE pickup_id=$1 AND stage=4',[id]);
+      if(shipped||(changePickup&&pickup.collected))return 409;
+      await client.query('UPDATE pickups SET address=COALESCE($2,address),phone=COALESCE($3,phone),planned_destination=$4 WHERE id=$1',
+        [id,changePickup?address:null,changePickup?phone:null,destination||null]);
+      return 200;
+    });
+    if(outcome===404)return fail(res,404,'Заявка не найдена.');
+    if(outcome===409)return fail(res,409,'Этап заявки уже изменился. Откройте карточку заново.');
+    res.json({ok:true});
   });
   router.post('/:id/destination', async (req, res) => {
     if (!req.canManagePickup) return fail(res, 403, 'Менять место назначения может только руководство.');

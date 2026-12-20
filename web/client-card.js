@@ -38,14 +38,17 @@ export function renderClientCard(card,{escape:e,download='',page=0,canManage=fal
       '</td><td><a class="btn" aria-label="Скачать PDF №'+e(d.number)+'" href="/api/pdf/'+safeId(d.id)+'" download>'+download+' PDF</a></td></tr>').join('')+
     '</tbody></table></div>':'<p class="muted">Документов пока нет.</p>';
   const same=!!pickup&&pickup.id===waybill?.id;
-  return '<section class="client-card-section"><h3>Процесс забора</h3>'+pipeline+
-    (pickup?'<div class="form-actions"><button class="btn" type="button" id="card-open-pickup">Открыть заявку</button>'+
-      (canManage&&pickupDisplayStage(pickup.stage)!==4?'<button class="btn" type="button" id="card-pickup-destination">'+
-        (pickup.planned_destination?'Изменить место назначения':'Указать место назначения')+'</button>':'')+'</div>':'')+'</section>'+
-    '<section class="client-card-section"><h3>Накладная</h3>'+
+  const managePickup=canManage&&(!pickup||pickupDisplayStage(pickup.stage)!==4);
+  const editButton=(id,existing,label)=>'<button class="btn" type="button" id="'+id+'" aria-label="'+
+    (existing?'Изменить ':'Добавить ')+label+'" aria-expanded="false">'+(existing?'Изменить':'Добавить')+'</button>';
+  const canAttach=pickup ? (!same||canManage) : canManage;
+  return '<section class="client-card-section"><header class="client-card-section-head"><h3>Забор</h3>'+
+    (managePickup?editButton('card-edit-pickup',!!pickup,'забор'):'')+'</header><div id="card-pickup-editor"></div>'+pipeline+
+    (pickup?'<div class="form-actions"><button class="btn" type="button" id="card-open-pickup">Открыть заявку</button></div>':'')+'</section>'+
+    '<section class="client-card-section"><header class="client-card-section-head"><h3>Накладная</h3>'+
+      (canAttach?editButton('card-edit-waybill',same,'накладную'):'')+'</header><div id="card-waybill-editor"></div>'+
     (waybill?'<div class="client-waybill"><div><strong>'+e(waybill.file_name)+'</strong><div class="muted">'+(same?'Накладная текущей заявки':pickup?'У этой заявки пока нет файла. Ниже ссылка на накладную из другой заявки клиента':'Последняя накладная клиента')+' · заявка №'+e(waybill.number)+'</div></div>'+
       '<a class="btn" href="/api/pickups/'+safeId(waybill.id)+'/file" download>'+download+' Скачать накладную</a></div>':'<p class="muted">Накладная пока не приложена.</p>')+
-    (pickup&&!same&&!pickup.file_name?'<div class="form-actions"><button class="btn" id="card-pickup-file" type="button">Прикрепить накладную к этой заявке</button></div>':'')+
     '</section><section class="client-card-section"><h3>История документов</h3>'+output+
     ((page||card.next!=null)?'<div class="form-actions">'+(page?'<button class="btn" id="card-prev" type="button">Назад</button>':'')+
       (card.next!=null?'<button class="btn" id="card-next" type="button">Следующие</button>':'')+'</div>':'')+'</section>';

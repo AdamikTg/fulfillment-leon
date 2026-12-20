@@ -16,7 +16,7 @@ const delivery = { pending:'Уведомление ожидает отправк
 const deliveryText = row => row.delivery === 'failed' ?
   'Уведомление не доставлено. Статус «' + pickupStatuses[row.stage] + '» сохранён.' : delivery[row.delivery] || '';
 
-async function waybillPayload(file) {
+export async function waybillPayload(file) {
   if(!file?.name||!file.size||file.size>2_500_000) throw Error('Выберите непустой файл размером до 2,5 МБ.');
   const data=await new Promise((resolve,reject)=>{
     const reader=new FileReader();
