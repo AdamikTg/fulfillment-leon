@@ -789,6 +789,7 @@ async function showClientCard(client,page=0){
     const card=await api('/api/pickups/clients/'+encodeURIComponent(client.id)+'/card?page='+page);
     if(!content.isConnected||!dialog.open)return;
     content.innerHTML=renderClientCard(card,{escape,download:icons.download,page,canManage:desk.canManagePickups});
+    content.querySelector('#card-open-pickup')?.addEventListener('click',()=>pickups.openDetail(card.pickup.id,{back,canManage:desk.canManagePickups}));
     bindClientCardEditors(content,card,client,back);
     content.querySelector('#card-prev')?.addEventListener('click',()=>showClientCard(client,page-1));
     content.querySelector('#card-next')?.addEventListener('click',()=>showClientCard(client,card.next));
@@ -796,15 +797,14 @@ async function showClientCard(client,page=0){
 }
 function bindClientCardEditors(root,card,client,back) {
   const pickup=card.pickup, replacing=!!pickup?.file_name;
-  const waybillTrigger=root.querySelector('#card-edit-waybill');
-  const waybillSlot=root.querySelector('#card-waybill-editor');
-  if(!waybillTrigger||!waybillSlot)return;
-  const attachment='<div class="field"><label for="card-waybill-input">Файл накладной</label>'+
-    '<input class="input file-input" id="card-waybill-input" type="file" name="attachment" required aria-describedby="card-waybill-help">'+
-    '<small class="muted" id="card-waybill-help">До 2,5 МБ.</small></div>';
+  const pickupTrigger=root.querySelector('#card-edit-pickup'), waybillTrigger=root.querySelector('#card-edit-waybill');
+  const pickupSlot=root.querySelector('#card-pickup-editor'), waybillSlot=root.querySelector('#card-waybill-editor');
+  const attachment=required=>'<div class="field"><label for="card-waybill-input">Файл накладной'+
+    (required?'':' (необязательно)')+'</label><input class="input file-input" id="card-waybill-input" type="file" name="attachment" '+
+    (required?'required ':'')+'aria-describedby="card-waybill-help"><small class="muted" id="card-waybill-help">До 2,5 МБ.</small></div>';
   function closeEditor(trigger){
-    waybillSlot.replaceChildren();
-    waybillTrigger.setAttribute('aria-expanded','false');
+    for(const slot of [pickupSlot,waybillSlot])slot.replaceChildren();
+    for(const side of [pickupTrigger,waybillTrigger])side?.setAttribute('aria-expanded','false');
     trigger?.focus();
   }
   function editor(trigger,slot,fields,label,save){
@@ -833,13 +833,31 @@ function bindClientCardEditors(root,card,client,back) {
     };
     form.querySelector('input')?.focus();
   }
-  waybillTrigger.onclick=()=>{
+  function pickupForm(trigger,slot,withWaybill){
+    const fromStart=!pickup||!pickup.collected;
+    const details=(fromStart?
+      field('address','Место забора',pickup?.address??'',{required:true,max:350,prefix:'card-'})+
+      field('phone','Контактный номер',pickup?.phone??'',{type:'tel',required:true,max:45,autocomplete:'tel',prefix:'card-'}) :'')+
+      field('plannedDestination','Место назначения',pickup?.planned_destination??'',{max:350,prefix:'card-'});
     const id=pickup?.id??crypto.randomUUID();
-    editor(waybillTrigger,waybillSlot,(replacing?'<p class="muted">Новый файл станет текущей накладной.</p>':'')+
-      attachment,replacing?'Заменить накладную':'Сохранить накладную',async form=>{
+    editor(trigger,slot,(withWaybill?'<p class="muted">У клиента ещё нет забора. Заполните данные заявки, чтобы прикрепить к ней накладную.</p>':'')+
+      details+(!pickup?attachment(withWaybill):''),pickup?'Сохранить забор':'Создать забор',async form=>{
+      const {attachment:file,...data}=Object.fromEntries(new FormData(form));
+      if(pickup){
+        await api('/api/pickups/'+encodeURIComponent(id)+'/details','POST',data);
+        return 'Данные забора сохранены.';
+      }
+      const result=await api('/api/pickups','POST',{...data,id,clientId:client.id,file:file?.name?await waybillPayload(file):undefined});
+      return 'Заявка №'+result.number+' создана.';
+    });
+  }
+  if(pickupTrigger)pickupTrigger.onclick=()=>pickupForm(pickupTrigger,pickupSlot,false);
+  if(waybillTrigger)waybillTrigger.onclick=()=>{
+    if(!pickup)return pickupForm(waybillTrigger,waybillSlot,true);
+    editor(waybillTrigger,waybillSlot,(replacing?'<p class="muted">Новый файл станет текущей накладной этой заявки.</p>':'')+
+      attachment(true),replacing?'Заменить накладную':'Сохранить накладную',async form=>{
       const file=await waybillPayload(form.elements.attachment.files[0]);
-      if(!pickup)await api('/api/pickups','POST',{id,clientId:client.id,file});
-      else await api('/api/pickups/'+encodeURIComponent(id)+'/file'+(replacing?'/replace':''),'POST',{file});
+      await api('/api/pickups/'+encodeURIComponent(pickup.id)+'/file'+(replacing?'/replace':''),'POST',{file});
       return replacing?'Накладная заменена.':'Накладная прикреплена.';
     });
   };

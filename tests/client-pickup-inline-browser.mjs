@@ -45,19 +45,28 @@ try{
   await page.context().addCookies([{name:'reestr_session',value:adminToken,url:root}]);
   await page.goto(root+'/#clients');
   await page.getByRole('button',{name:a.name,exact:true}).click();
-  await page.getByRole('heading',{name:'Накладная',exact:true}).waitFor();
-  assert.deepEqual(await page.locator('.client-card-section h3').allTextContents(),['Накладная','История документов']);
-  assert.equal(await page.locator('.client-pipeline,#card-open-pickup,#card-edit-pickup').count(),0);
-  await page.getByRole('button',{name:'Добавить накладную'}).click();
-  await page.getByLabel('Файл накладной',{exact:true}).setInputFiles(fixture);
-  await page.getByRole('button',{name:'Сохранить накладную',exact:true}).click();
-  await page.getByText('Накладная текущей заявки',{exact:false}).waitFor();
+  const pickupSection=page.getByRole('heading',{name:'Забор',exact:true}).locator('..');
+  await pickupSection.getByRole('button',{name:'Добавить забор'}).click();
+  assert.equal(await page.locator('#pickup-client').count(),0);
+  assert.match(await page.getByRole('dialog').textContent(),/Учебный клиент А/);
+  await page.getByLabel('Место забора',{exact:true}).fill('Тестовый склад');
+  await page.getByLabel('Место назначения',{exact:true}).fill('Бутово');
+  await page.getByLabel('Контактный номер').fill('0000000000');
+  await page.getByLabel('Файл накладной (необязательно)').setInputFiles(fixture);
+  await page.getByRole('button',{name:'Создать забор',exact:true}).click();
+  await page.getByText('Бутово',{exact:false}).first().waitFor();
   assert.equal(await page.getByRole('dialog').evaluate(el=>el.scrollWidth>el.clientWidth),false);
   const rows1=(await pg.query('SELECT id,client_id,planned_destination,file_name,attachment FROM pickups')).rows;
   assert.equal(rows1.length,1);
   assert.equal(rows1[0].client_id,a.id);
-  assert.equal(rows1[0].planned_destination,null);
+  assert.equal(rows1[0].planned_destination,'Бутово');
   assert.deepEqual(Buffer.from(rows1[0].attachment),fixture.buffer);
+  await page.getByRole('button',{name:'Изменить забор'}).click();
+  await page.getByLabel('Место назначения',{exact:true}).fill('Подольск');
+  await page.getByLabel('Место забора',{exact:true}).fill('Обновлённый адрес забора');
+  await page.getByRole('button',{name:'Сохранить забор'}).click();
+  await page.getByText(/Место назначения: Подольск/).waitFor();
+  await page.getByText('Обновлённый адрес забора',{exact:true}).waitFor();
   const replacement={...fixture,name:'Новая накладная.pdf',buffer:Buffer.from('%PDF-1.4\nNew fixture\n%%EOF\n')};
   const waybillSection=page.getByRole('heading',{name:'Накладная',exact:true}).locator('..');
   await waybillSection.getByRole('button',{name:'Изменить накладную'}).click();
@@ -100,7 +109,7 @@ try{
   await page.getByText('Накладная текущей заявки',{exact:false}).waitFor();
   const rows2=(await pg.query('SELECT id,client_id,planned_destination,file_name FROM pickups ORDER BY number')).rows;
   assert.deepEqual(rows2.map(({id,...r})=>r),[
-    {client_id:a.id,planned_destination:null,file_name:replacement.name},
+    {client_id:a.id,planned_destination:'Подольск',file_name:replacement.name},
     {client_id:b.id,planned_destination:null,file_name:fixture.name},
   ]);
   const staff=await browser.newPage();
@@ -120,9 +129,11 @@ try{
   await page.getByRole('button',{name:c.name,exact:true}).click();
   await page.getByRole('button',{name:'Добавить накладную'}).click();
   const inline=page.locator('#card-waybill-editor');
-  assert.equal(await inline.locator('input:not([type=file])').count(),0);
+  await inline.getByLabel('Место забора',{exact:true}).fill('Склад без заявки');
+  await inline.getByLabel('Место назначения',{exact:true}).fill('Тестовый пункт назначения');
+  await inline.getByLabel('Контактный номер').fill('0000000000');
   await inline.getByLabel('Файл накладной',{exact:true}).setInputFiles(fixture);
-  await inline.getByRole('button',{name:'Сохранить накладную'}).click();
+  await inline.getByRole('button',{name:'Создать забор'}).click();
   await page.getByText('Накладная текущей заявки',{exact:false}).waitFor();
   assert.equal((await pg.query('SELECT file_name FROM pickups WHERE client_id=$1',[c.id])).rows[0].file_name,fixture.name);
   await page.getByRole('button',{name:'Закрыть окно'}).click();
@@ -130,5 +141,5 @@ try{
   await page.getByText(replacement.name,{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Изменить забор'}).count(),0);
   assert.deepEqual(errors,[]);
-  console.log('Проверено в мобильном Chromium и локальном PostgreSQL: карточка только с накладной и документами, загрузка без полей забора, выбор другого клиента из списка, догрузка накладной, скачивание оригинала, запреты для персонала и завершённой отгрузки.');
+  console.log('Проверено в мобильном Chromium и локальном PostgreSQL: создание из карточки с накладной и назначением, смена назначения, выбор другого клиента из списка, догрузка накладной, скачивание оригинала, запреты для персонала и завершённой отгрузки.');
 }catch(error){console.error((await browser.contexts()[0]?.pages()[0]?.locator('body').innerText())?.slice(-1700));throw error;}finally{await browser.close();srv.close();await pg.close();}
