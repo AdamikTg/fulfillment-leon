@@ -94,3 +94,14 @@ test('finds a photo from 13 days ago among recent text, and excludes it after da
   const expired=groupContextRecall(all,{thread:3,question:'Покажи фото возврата',now:t0+15*day});
   assert.ok(expired.recent.every(x=>!x.photo));
 });
+
+test('bare mention carries no old conversation for the model to accidentally answer',async()=>{
+  let modelInput;
+  const r=await answerClosedGroup({db:{query:async()=>{throw Error('must not fetch old facts');}},
+    body:{chatId:chat,scope,question:'',quote:'',photoText:'',recent:[{role:'user',text:'19 коробок',at:t0}]},
+    selection:{chatId:chat,...binding},binding,now:()=>t0,env:{CLODEX_API_KEY:'synthetic-value'},
+    ask:async({text})=>{modelInput=JSON.parse(text);return 'Что хотите проверить?';}});
+  assert.equal(r.status,200);
+  assert.equal(modelInput.mode,'уточни запрос');
+  assert.deepEqual(modelInput.recent,[]);
+});

@@ -77,11 +77,11 @@ export function createClosedGroupContext({site,telegram,store,username,botId,now
     gate=r?.active&&r.code===CONTEXT_PILOT_CLIENT&&uuid.test(r.scope)&&Number.isSafeInteger(r.since)?r:null;
     expires=now()+15_000;return gate;
   }
-  async function readPhoto(photo){
+  async function readPhoto(photo,scope){
     if(!photo||!inspectPhoto)return '';
     let timeout;
     try{
-      return scrubGroupText(await Promise.race([inspectPhoto(photo),new Promise(resolve=>{timeout=setTimeout(()=>resolve(''),9000);})]),600);
+      return scrubGroupText(await Promise.race([inspectPhoto(photo,scope),new Promise(resolve=>{timeout=setTimeout(()=>resolve(''),9000);})]),600);
     }catch{return '';}
     finally{clearTimeout(timeout);}
   }
@@ -103,7 +103,7 @@ export function createClosedGroupContext({site,telegram,store,username,botId,now
     const photo=hasPhoto(m)?m:hasPhoto(reply)&&!reply.forward_origin&&threadOf(reply)===thread?reply:null;
     if(!directed){
       const content=scrubGroupText(source);
-      const photoNote=hasPhoto(m)?await readPhoto(m)||'Фото получено, но содержимое не удалось надёжно распознать.':'';
+      const photoNote=hasPhoto(m)?await readPhoto(m,scope)||'Фото получено, но содержимое не удалось надёжно распознать.':'';
       if(content||photoNote){
         memory.push({id:m.message_id,role:'user',thread,at,photo:hasPhoto(m),text:scrubGroupText([content,photoNote].filter(Boolean).join(' '))});
         await store.write({scope,since,messages:memory.slice(-maxMemory)});
@@ -112,7 +112,7 @@ export function createClosedGroupContext({site,telegram,store,username,botId,now
     }
     const quote=scrubGroupText(reply&&!reply.forward_origin&&threadOf(reply)===thread?textOf(reply):'');
     const {recent,date:recallDate}=groupContextRecall(memory,{thread,question,quote,now:now(),skipId:reply?.message_id});
-    const photoText=photo?await readPhoto(photo)||'Фото получено, но содержимое не удалось надёжно распознать.':'';
+    const photoText=photo?await readPhoto(photo,scope)||'Фото получено, но содержимое не удалось надёжно распознать.':'';
     // Record the incoming event to prevent replay on a bot restart. Do not retain attachment bytes or identifiers.
     const saveText=(question||'Упомянули помощника.')+(quote?' Ответ на сообщение: '+quote:'')+(photoText?' '+photoText:'');
     memory.push({id:m.message_id,role:'user',thread,at,photo:Boolean(photo),text:scrubGroupText(saveText)});

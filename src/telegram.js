@@ -6,6 +6,7 @@ import { historyRouter } from './chat-history.js';
 import { pickupBotRouter } from './pickup.js';
 import { mountTelegramPickupAction } from './telegram-pickup-action.js';
 import { transaction } from './database.js';
+import { describePilotPhoto } from './telegram-group-photo.js';
 import { answerClosedGroup } from './telegram-group-context.js';
 import { CONTEXT_PILOT_CHAT } from '../telegram/group-context.mjs';
 import { MODEL,requestHaiku } from './clodex-haiku.mjs';
@@ -54,6 +55,17 @@ export function mountTelegram(app, getDatabase) {
   router.use('/pickups', pickupBotRouter(getDatabase));
   router.use('/operator',operatorRouter(getDatabase));
   router.use('/history',historyRouter(getDatabase));
+  router.post('/ai/group-photo',express.json({limit:'3400kb'}),async(req,res)=>{
+    const chat=req.body?.chatId;
+    if(!pilotKeyEnabled()||chat!==CONTEXT_PILOT_CHAT)return res.sendStatus(403);
+    const db=await getDatabase();
+    const [selection,binding]=await Promise.all([pilotSetting(db),pilotBinding(db,chat)]);
+    if(selection?.chatId!==chat||!binding||binding.scope!==req.body.scope||selection.scope!==binding.scope||clientKey(binding.code)!=='99001')
+      return res.sendStatus(403);
+    const description=await describePilotPhoto(req.body.photo);
+    if(description===null)return res.sendStatus(422);
+    return res.json({description});
+  });
   router.use(express.json({limit: '24kb'}));
   mountTelegramPickupAction(router,getDatabase);
 
