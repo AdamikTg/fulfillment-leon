@@ -25,8 +25,10 @@ export async function answerClosedGroup({db,body,selection,binding,ask=requestHa
   if(body?.chatId!==CONTEXT_PILOT_CHAT||selection?.chatId!==CONTEXT_PILOT_CHAT||
      !binding||binding.scope!==body.scope||selection.scope!==binding.scope||key(binding.code)!==CONTEXT_PILOT_CLIENT)
     return {status:403};
-  if(!env.CLODEX_API_KEY?.trim())return {status:503};
   const question=scrubGroupText(body.question,650),quote=scrubGroupText(body.quote,650),photo=scrubGroupText(body.photoText,500);
+  if(photo==='Фото получено, но содержимое не удалось надёжно распознать.')
+    return {status:200,answer:'Фото получил, но не смог надёжно прочитать. Пришлите строку с товаром крупнее.'};
+  if(!env.CLODEX_API_KEY?.trim())return {status:503};
   const bareMention=!question&&!quote&&!photo;
   const recent=(!bareMention&&Array.isArray(body.recent)?body.recent.slice(-14):[]).flatMap(x=>{
     if(!['user','assistant'].includes(x?.role)||!Number.isSafeInteger(x?.at)||x.at>now()+5000||
