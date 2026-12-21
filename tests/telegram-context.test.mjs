@@ -66,6 +66,13 @@ test('server calls the model with only selected test group data and no outside c
   assert.equal(calls.length,old);
 });
 
+test('pilot output cleans model prose dashes without changing item codes and numeric ranges',async()=>{
+  const result=await answerClosedGroup({db:{},selection:{chatId:chat,...binding},binding,
+    body:{chatId:chat,scope,question:'Что на фото?'},now:()=>t0,env:{CLODEX_API_KEY:'synthetic-value'},
+    ask:async()=> 'На фото: коробки — 12 шт., пакеты -- 8 шт. Код AB-10. Диапазон 10–12.'});
+  assert.deepEqual(result,{status:200,answer:'На фото: коробки: 12 шт., пакеты: 8 шт. Код AB-10. Диапазон 10–12.'});
+});
+
 test('a passive uncaptioned photo makes a derived note for a later mention, without sending to the API yet',async()=>{
   let state=null,API=0,request;
   const h=createClosedGroupContext({username:'WarehouseBot',botId:'23',now:()=>t0,
