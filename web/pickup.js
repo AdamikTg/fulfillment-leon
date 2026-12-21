@@ -1,3 +1,4 @@
+import {renderWaybill} from './waybill-card.js';
 import { describeHistory } from '../telegram/client-history.mjs';
 import { pickupAmount, pickupQuantity, pickupStatuses, pickupStages, pickupDisplayStage, pickupNextStage } from '../telegram/pickup-fields.mjs';
 
@@ -253,8 +254,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       '</dd><dt>Текущий этап</dt><dd>' + pickupStatuses[step] + '</dd></dl>' + progress +
       (received?'<p><strong>Фактическая приёмка</strong> · '+escape(time.format(new Date(received.confirmed)))+' · '+
         escape(pickupQuantity(received.data.quantity)+' '+item.unit)+'</p>':'')+'<p>' + escape(price) + '</p>' + priceControls +
-      (item.file_name ? '<p><a class="btn" href="/api/pickups/' + escape(item.id) + '/file" download>Скачать накладную</a> <span>' +
-      escape(item.file_name) + '</span></p>' : '<p class="muted">Накладная не приложена.</p><div class="form-actions">' +
+      (item.file_name ? renderWaybill({id:item.id,name:item.file_name,title:'Накладная',escape}) : '<p class="muted">Накладная не приложена.</p><div class="form-actions">' +
       button('Прикрепить накладную',{id:'pickup-file-add'}) + '</div><form id="pickup-file-form" hidden>' +
       '<div class="field"><label for="pickup-existing-attachment">Файл накладной</label>' +
       '<input class="input file-input" id="pickup-existing-attachment" name="attachment" type="file" required aria-describedby="pickup-file-help">' +

@@ -466,3 +466,22 @@ dialog.client-card-dialog {width:min(1020px,calc(100% - 24px))}
   .client-documents {min-width:290px;font-size:.81rem}
   .client-documents :is(th,td) {padding-inline:7px}
 }
+
+/* Document panels use the same warm accent as the client-card header. */
+.client-card-section.client-files-panel {margin:0 0 12px;padding:14px;border:1px solid var(--rule);border-radius:11px;background:var(--white)}
+.client-card-section.client-files-panel:last-child {margin-bottom:0}
+.client-files-panel h3 {display:flex;align-items:center;gap:8px}
+.client-files-panel h3 svg {flex:none;color:var(--accent-hover)}
+.waybill-file {display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:center;gap:11px;padding:12px;border:1px solid var(--rule);border-radius:9px;background:var(--surface);min-width:0}
+.waybill-file-icon {display:grid;place-items:center;width:38px;height:40px;border-radius:8px;background:var(--accent-soft);color:var(--accent-hover)}
+.waybill-file-copy {display:grid;gap:4px;min-width:0}
+.waybill-file-name {font-size:.9rem;line-height:1.35;overflow-wrap:anywhere;white-space:normal}
+.waybill-file-label {color:var(--accent-hover);font-size:.78rem;font-weight:650}
+.waybill-file-copy small {color:var(--muted);overflow-wrap:anywhere}
+.waybill-file .waybill-file-download {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;background:var(--white);text-align:center;white-space:normal}
+.waybill-file .waybill-file-download svg {flex:none;color:var(--accent-hover)}
+.waybill-file .waybill-file-download:hover {background:var(--accent-soft)}
+@media(max-width:600px){
+  .waybill-file {grid-template-columns:38px minmax(0,1fr)}
+  .waybill-file .waybill-file-download {grid-column:1/-1;width:100%}
+}
