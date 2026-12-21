@@ -24,6 +24,9 @@ export function scrubGroupText(value,limit=800){
 const threadOf=m=>Number.isSafeInteger(m?.message_thread_id)?m.message_thread_id:0;
 const textOf=m=>m?.text??m?.caption??'';
 const hasPhoto=msg=>Array.isArray(msg?.photo)&&msg.photo.length>0;
+const failedPhoto='Фото получено, но содержимое не удалось надёжно распознать.';
+const wantsLatestPhoto=question=>/последн|свеж|самое новое|только что/iu.test(question)&&
+  /фото|сним|картин|изображ|скрин|накладн/iu.test(question);
 const trimMemory=(previous,{scope,since},now)=>previous?.scope===scope&&previous?.since===since?
   (previous.messages??[]).filter(x=>x&&Number.isSafeInteger(x.at)&&x.at>=now-CONTEXT_RETENTION&&x.at>=since).slice(-maxMemory):[];
 const moscowDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow'});
@@ -103,21 +106,27 @@ export function createClosedGroupContext({site,telegram,store,username,botId,now
     const photo=hasPhoto(m)?m:hasPhoto(reply)&&!reply.forward_origin&&threadOf(reply)===thread?reply:null;
     if(!directed){
       const content=scrubGroupText(source);
-      const photoNote=hasPhoto(m)?await readPhoto(m,scope)||'Фото получено, но содержимое не удалось надёжно распознать.':'';
+      const photoNote=hasPhoto(m)?await readPhoto(m,scope)||failedPhoto:'';
       if(content||photoNote){
-        memory.push({id:m.message_id,role:'user',thread,at,photo:hasPhoto(m),text:scrubGroupText([content,photoNote].filter(Boolean).join(' '))});
+        memory.push({id:m.message_id,role:'user',thread,at,photo:hasPhoto(m),photoNote,text:scrubGroupText([content,photoNote].filter(Boolean).join(' '))});
         await store.write({scope,since,messages:memory.slice(-maxMemory)});
       }
       return false;
     }
     const quote=scrubGroupText(reply&&!reply.forward_origin&&threadOf(reply)===thread?textOf(reply):'');
     const {recent,date:recallDate}=groupContextRecall(memory,{thread,question,quote,now:now(),skipId:reply?.message_id});
-    const photoText=photo?await readPhoto(photo,scope)||'Фото получено, но содержимое не удалось надёжно распознать.':'';
+    const sameThread=memory.filter(x=>x.thread===thread&&x.role==='user'&&x.photo&&x.id!==m.message_id);
+    const citedPhoto=reply&&!reply.forward_origin&&threadOf(reply)===thread?sameThread.find(x=>x.id===reply.message_id):null;
+    const latestPhoto=!reply&&!recallDate&&wantsLatestPhoto(question)?sameThread.sort((a,b)=>b.at-a.at||b.id-a.id)[0]:null;
+    const selectedPhoto=hasPhoto(m)?null:citedPhoto||latestPhoto;
+    const storedNote=selectedPhoto?.photoNote??selectedPhoto?.text;
+    const photoText=(storedNote&&storedNote!==failedPhoto?storedNote:'')||
+      (photo?await readPhoto(photo,scope)||failedPhoto:storedNote||'');
     // Record the incoming event to prevent replay on a bot restart. Do not retain attachment bytes or identifiers.
     const saveText=(question||'Упомянули помощника.')+(quote?' Ответ на сообщение: '+quote:'')+(photoText?' '+photoText:'');
-    memory.push({id:m.message_id,role:'user',thread,at,photo:Boolean(photo),text:scrubGroupText(saveText)});
+    memory.push({id:m.message_id,role:'user',thread,at,photo:hasPhoto(m),photoNote:hasPhoto(m)?photoText:'',text:scrubGroupText(saveText)});
     await store.write({scope,since,messages:memory.slice(-maxMemory)});
-    const result=await site('/ai/group-context',{chatId:CONTEXT_PILOT_CHAT,scope,question,quote,photoText,recent,recallDate}).catch(()=>null);
+    const result=await site('/ai/group-context',{chatId:CONTEXT_PILOT_CHAT,scope,question,quote,photoText,recent:photoText?[]:recent,recallDate}).catch(()=>null);
     const answer=scrubGroupText(result?.answer,1800)||'Не получилось получить ответ. Можете повторить вопрос чуть позже?';
     await telegram('sendMessage',{chat_id:CONTEXT_PILOT_CHAT,text:answer,reply_parameters:{message_id:m.message_id},...(thread?{message_thread_id:thread}:{})});
     memory.push({id:m.message_id,role:'assistant',thread,at:now(),text:answer});
