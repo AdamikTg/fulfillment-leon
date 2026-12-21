@@ -101,7 +101,7 @@ try{
     return {icon:a.left,button:b.left,buttonTop:b.top,copy:copy.left,copyBottom:copy.bottom};
   });
   const narrow=await layout();
-  assert.ok(narrow.icon<narrow.copy&&narrow.buttonTop>narrow.copyBottom);
+  assert.ok(narrow.copy<narrow.icon&&narrow.buttonTop>narrow.copyBottom);
   await page.setViewportSize({width:1100,height:850});
   const wide=await layout();
   assert.ok(wide.button<wide.copy&&wide.copy<wide.icon);

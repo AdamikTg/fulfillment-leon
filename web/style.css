@@ -482,7 +482,7 @@ dialog.client-card-dialog {width:min(1020px,calc(100% - 24px))}
 .waybill-file .waybill-file-download svg {flex:none;color:var(--accent-hover)}
 .waybill-file .waybill-file-download:hover {background:var(--accent-soft)}
 @media(max-width:600px){
-  .waybill-file {grid-template-columns:38px minmax(0,1fr);grid-template-areas:"icon copy" "download download"}
+  .waybill-file {grid-template-columns:minmax(0,1fr) 38px;grid-template-areas:"copy icon" "download download"}
   .waybill-file .waybill-file-download {width:100%}
 }
 
