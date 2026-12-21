@@ -102,6 +102,26 @@ test('finds a photo from 13 days ago among recent text, and excludes it after da
   assert.ok(expired.recent.every(x=>!x.photo));
 });
 
+test('the latest unreadable photo and its reply cannot fall back to earlier quantities',async()=>{
+  let state=null,request,reads=0;
+  const bot=createClosedGroupContext({username:'WarehouseBot',botId:'23',now:()=>t0,
+    store:{read:async()=>state,write:async data=>{state=data;}},
+    site:async(route,v)=>{if(route==='/ai/pilot')return binding;request=v;return {answer:'Проверено.'};},
+    telegram:async()=>{},inspectPhoto:async m=>{reads++;return m.message_id===1?'На фото 12 пакетов.':'';}});
+  await bot(msg(t0,1,'',{photo:[{file_id:'a'}]}));
+  await bot(msg(t0,2,'',{photo:[{file_id:'b'}]}));
+  const exactFailure='Фото получено, но содержимое не удалось надёжно распознать.';
+  await bot(msg(t0,3,'@WarehouseBot что на последнем фото?'));
+  assert.equal(request.photoText,exactFailure);
+  assert.deepEqual(request.recent,[]);
+  await bot(msg(t0,4,'@WarehouseBot что в цитате?',{reply_to_message:{message_id:2}}));
+  assert.equal(request.photoText,exactFailure);
+  assert.equal(reads,2);
+  const result=await answerClosedGroup({db:{},selection:{chatId:chat,...binding},binding,now:()=>t0,env:{},
+    body:request,ask:async()=>{throw Error('must not ask model');}});
+  assert.deepEqual(result,{status:200,answer:'Фото получил, но не смог надёжно прочитать. Пришлите строку с товаром крупнее.'});
+});
+
 test('bare mention carries no old conversation for the model to accidentally answer',async()=>{
   let modelInput;
   const r=await answerClosedGroup({db:{query:async()=>{throw Error('must not fetch old facts');}},
