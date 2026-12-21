@@ -1,4 +1,4 @@
-import {bindLineItems,lineItemsSection} from './pickup-items.js';
+import {bindCreationItems,bindLineItems,creationItemsMarkup,lineItemsSection} from './pickup-items.js';
 import {renderWaybill} from './waybill-card.js';
 import { describeHistory } from '../telegram/client-history.mjs';
 import { pickupAmount, pickupQuantity, pickupStatuses, pickupDisplayStage, pickupNextStage } from '../telegram/pickup-fields.mjs';
@@ -181,11 +181,13 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       '<div class="field"><label for="pickup-attachment">Накладная (необязательно)</label>' +
       '<input class="input file-input" id="pickup-attachment" name="attachment" type="file" aria-describedby="pickup-attachment-help">' +
       '<small id="pickup-attachment-help" class="muted">До 2,5 МБ.</small></div>' +
+      creationItemsMarkup()+
       '<p class="error" role="status" hidden></p><div class="form-actions">' +
       (back?button('Назад к клиенту',{id:'pickup-create-back'}):'') +
       button('Создать заявку',{type:'submit',className:'primary'}) + '</div></form>');
     dialog.querySelector('#pickup-create-back')?.addEventListener('click',back);
     const form = dialog.querySelector('#pickup-create-form');
+    const readItems=bindCreationItems(form,escape);
     const id = crypto.randomUUID();
     form.onsubmit = event => {
       event.preventDefault();
@@ -199,7 +201,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         }
         try {
           const file=attachment.name?await waybillPayload(attachment):undefined;
-          const created = await api('/api/pickups','POST',{id,clientId:lockedClient?.id??clientId,file});
+          const created = await api('/api/pickups','POST',{id,clientId:lockedClient?.id??clientId,file,rows:readItems()});
           if (form.isConnected && dialog.open) {
             if (back) back(); else dialog.close();
           }

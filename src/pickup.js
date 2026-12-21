@@ -57,8 +57,11 @@ export function mountPickupSite(app, getDatabase) {
     if (!req.canManagePickup) return fail(res, 403, 'Создавать заявки может только руководство.');
     next();
   }, json({ limit: '3900kb' }), async (req, res) => {
-    const { id, clientId, file } = req.body ?? {};
+    const { id, clientId, file, rows:rawRows } = req.body ?? {};
     if (!valid(id, uuid) || !valid(clientId, uuid)) return fail(res, 422, 'Выберите клиента.');
+    const lineItems=normalizePickupItems(rawRows===undefined?[]:rawRows);
+    if(!lineItems||lineItems.some(row=>row.received!==null))
+      return fail(res,422,'Проверьте наименование, единицу измерения, количество и цену. Фактическое количество вносится после создания заявки.');
     const address = plain(req.body.address, 350);
     const phone = plain(req.body.phone, 45);
     const destination = plain(req.body.plannedDestination, 350);
@@ -69,17 +72,18 @@ export function mountPickupSite(app, getDatabase) {
     const decoded=file==null?null:decodeWaybill(file);
     if(file!=null&&!decoded)return fail(res,422,badWaybill);
     const fileName=decoded?.name??null, attachment=decoded?.bytes??null;
-    const params = [id, clientId, address || null, phone || null, fileName, attachment, destination || null];
+    const params = [id, clientId, address || null, phone || null, fileName, attachment, destination || null, JSON.stringify(lineItems)];
     const { rows: [created] } = await req.pickupDb.query(`
-      INSERT INTO pickups (id,client_id,client_name,telegram_id,number,submitted,address,phone,file_name,attachment,planned_destination)
-      SELECT $1,c.id,c.name,p.telegram_id,nextval('pickup_number'),now(),$3,$4,$5,$6,$7
+      INSERT INTO pickups (id,client_id,client_name,telegram_id,number,submitted,address,phone,file_name,attachment,planned_destination,line_items,line_items_waybill_version)
+      SELECT $1,c.id,c.name,p.telegram_id,nextval('pickup_number'),now(),$3,$4,$5,$6,$7,$8::jsonb,
+        CASE WHEN jsonb_array_length($8::jsonb)>0 THEN 0 END
       FROM clients c LEFT JOIN pickup_links p ON p.client_id=c.id WHERE c.id=$2
       ON CONFLICT (id) DO NOTHING RETURNING id,number`, params);
     if (created) return res.status(201).json(created);
     const { rows: [previous] } = await req.pickupDb.query(`
       SELECT id,number FROM pickups WHERE id=$1 AND client_id=$2 AND address IS NOT DISTINCT FROM $3 AND phone IS NOT DISTINCT FROM $4
       AND file_name IS NOT DISTINCT FROM $5 AND attachment IS NOT DISTINCT FROM $6
-      AND planned_destination IS NOT DISTINCT FROM $7
+      AND planned_destination IS NOT DISTINCT FROM $7 AND line_items=$8::jsonb
       AND last_message=0 AND number IS NOT NULL`, params);
     if (!previous) return fail(res, 409, 'Не удалось создать заявку. Проверьте карточку клиента и откройте форму заново.');
     res.json(previous);
@@ -234,18 +238,18 @@ export function mountPickupSite(app, getDatabase) {
         )
         ORDER BY d.created DESC,d.rowid DESC LIMIT $3 OFFSET $4`,[id,client.name,limit+1,page*limit]),
       req.pickupDb.query(`
-        SELECT p.id,p.number,p.submitted,p.address,p.phone,p.planned_destination,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,p.line_items,p.waybill_version,p.line_items_waybill_version,
+        SELECT p.id,p.number,p.submitted,p.address,p.phone,p.planned_destination,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,p.line_items,p.line_items_revision,p.waybill_version,p.line_items_waybill_version,
           ${latestStage}, ${stageHistory}
         FROM pickups p WHERE p.client_id=$1 AND p.number IS NOT NULL
         ORDER BY (COALESCE((SELECT max(stage) FROM pickup_stages WHERE pickup_id=p.id),0)<4) DESC,p.number DESC
         LIMIT 1`,[id]),
       req.pickupDb.query(`
-        SELECT id,number,file_name,submitted,line_items,waybill_version,line_items_waybill_version FROM pickups
+        SELECT id,number,file_name,submitted,line_items,line_items_revision,waybill_version,line_items_waybill_version FROM pickups
         WHERE client_id=$1 AND number IS NOT NULL AND attachment IS NOT NULL
         ORDER BY number DESC LIMIT 1`,[id]),
     ]);
     const pickup=pickups.rows[0]??null;
-    const waybill=pickup?.file_name?{id:pickup.id,number:pickup.number,file_name:pickup.file_name,line_items:pickup.line_items,waybill_version:pickup.waybill_version,line_items_waybill_version:pickup.line_items_waybill_version}:lastWaybill.rows[0]??null;
+    const waybill=pickup?.file_name?{id:pickup.id,number:pickup.number,file_name:pickup.file_name,line_items:pickup.line_items,line_items_revision:pickup.line_items_revision,waybill_version:pickup.waybill_version,line_items_waybill_version:pickup.line_items_waybill_version}:lastWaybill.rows[0]??null;
     res.json({documents:documents.rows.slice(0,limit),next:documents.rows.length>limit?page+1:null,pickup,waybill});
   });
   router.get('/clients/:id/history',async (req,res)=>{

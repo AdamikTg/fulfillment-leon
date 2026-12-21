@@ -78,6 +78,11 @@ try{
   await page.getByRole('link',{name:'Забор товара',exact:true}).click();
   await page.getByRole('button',{name:'Добавить забор'}).click();
   await page.getByLabel('Клиент',{exact:true}).selectOption(b.id);
+  await page.getByRole('button',{name:'Добавить товар',exact:true}).click();
+  await page.getByLabel('Наименование',{exact:true}).fill('Учебный пакет');
+  await page.getByLabel('По накладной',{exact:true}).fill('15');
+  await page.getByLabel('Цена за ед., ₽',{exact:true}).fill('25');
+
   for (const label of [/Место забора/u,/Место назначения/u,/Контактный номер/u]) {
     assert.equal(await page.getByLabel(label).count(),0);
   }
@@ -110,6 +115,13 @@ try{
   await page.getByRole('button',{name:'Закрыть окно'}).click();
   const fromList=(await pg.query('SELECT address,phone,planned_destination FROM pickups WHERE client_id=$1',[b.id])).rows[0];
   assert.deepEqual(fromList,{address:null,phone:null,planned_destination:null});
+  const createdWithItems=(await pg.query('SELECT id,line_items FROM pickups WHERE client_id=$1',[b.id])).rows[0];
+  assert.deepEqual(createdWithItems.line_items,[{name:'Учебный пакет',unit:'шт.',ordered:'15',received:null,price:'25'}]);
+  const replay=await page.request.post(root+'/api/pickups',{data:{id:createdWithItems.id,clientId:b.id,rows:createdWithItems.line_items}});
+  assert.equal(replay.status(),200);
+  const mismatch=await page.request.post(root+'/api/pickups',{data:{id:createdWithItems.id,clientId:b.id,rows:[{...createdWithItems.line_items[0],ordered:'12'}]}});
+  assert.equal(mismatch.status(),409);
+
   const newRow=page.getByRole('row').filter({hasText:b.name});
   await newRow.getByRole('button',{name:/№\d+/u}).first().click();
   await page.getByRole('heading',{name:'История этапов'}).waitFor();
@@ -124,6 +136,29 @@ try{
   await page.getByRole('button',{name:'Сохранить накладную',exact:true}).click();
   await page.getByRole('link',{name:'Скачать накладную',exact:true}).waitFor();
   await page.getByText('Накладная текущей заявки',{exact:false}).waitFor();
+  await page.getByRole('button',{name:'Редактировать позиции',exact:true}).click();
+  const waybillItems=page.locator('#card-waybill-items-editor');
+  await waybillItems.getByLabel('Наименование',{exact:true}).fill('Учебный пакет исправленный');
+  await waybillItems.getByLabel('По накладной',{exact:true}).fill('14');
+  await waybillItems.getByLabel('Принято',{exact:true}).fill('13');
+  await waybillItems.getByRole('button',{name:'Сохранить позиции',exact:true}).click();
+  await page.getByRole('rowheader',{name:'Учебный пакет исправленный',exact:true}).waitFor();
+  const updated=(await pg.query('SELECT line_items,attachment FROM pickups WHERE id=$1',[createdWithItems.id])).rows[0];
+  assert.equal(updated.line_items[0].ordered,'14');
+  assert.equal(updated.line_items[0].received,'13');
+  assert.deepEqual(Buffer.from(updated.attachment),fixture.buffer);
+  await page.getByRole('button',{name:'Закрыть окно'}).click();
+  await page.getByRole('button',{name:'Открыть меню'}).click();
+  await page.getByRole('link',{name:'Забор товара',exact:true}).click();
+  await page.getByRole('row').filter({hasText:b.name}).getByRole('button',{name:/№\d+/u}).first().click();
+  await page.getByRole('rowheader',{name:'Учебный пакет исправленный',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Закрыть окно'}).click();
+  await page.getByRole('button',{name:'Открыть меню'}).click();
+  await page.getByRole('link',{name:'Клиенты',exact:true}).click();
+  await page.getByRole('button',{name:b.name,exact:true}).click();
+  await page.getByRole('rowheader',{name:'Учебный пакет исправленный',exact:true}).waitFor();
+  console.log('Проверено: создание забора с позициями, повтор без дублей, правка в накладной, синхронизация и сохранность исходного файла.');
+
   const rows2=(await pg.query('SELECT id,client_id,planned_destination,file_name FROM pickups ORDER BY number')).rows;
   assert.deepEqual(rows2.map(({id,...r})=>r),[
     {client_id:a.id,planned_destination:null,file_name:replacement.name},

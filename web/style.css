@@ -517,3 +517,4 @@ dialog.client-card-dialog {width:min(1020px,calc(100% - 24px))}
 }
 
 .pickup-next-collect .form-actions {margin-top:12px}
+.client-waybill-items-head {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}

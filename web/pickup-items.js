@@ -22,8 +22,43 @@ export function lineItemsSection(item,e){
       (item.canSetPrice?'Изменить позиции':'Внести принятое')+'</button>':'')+
     '</header>'+itemFileWarning(item)+pickupLineTable(item.line_items,e)+'<div id="pickup-items-editor"></div></section>';
 }
-export function bindLineItems(root,{item,clientCode,api,escape:e,loading,displayError,msg,onSave}){
-  const opener=root.querySelector('#pickup-items-edit'),host=root.querySelector('#pickup-items-editor');
+function rowMarkup(r,i,e,{manager=true,creation=false}={}){
+  return '<fieldset class="pickup-item-row"><legend>Позиция '+(i+1)+'</legend>'+
+    keys.map((k,j)=>[k,j]).filter(([k])=>!creation||k!=='received').map(([k,j])=>
+      '<label class="pickup-item-'+k+'"><span>'+headers[j]+'</span>'+
+      '<input class="input" type="text" data-key="'+k+'" data-row="'+i+'" value="'+e(r[k]??'')+'" '+
+      (manager||k==='received'?'':'readonly ')+(k==='name'?'maxlength="180" required':
+      k==='unit'?'maxlength="28" required':'maxlength="24" inputmode="decimal"'+(k==='ordered'?' required':''))+'></label>').join('')+
+    (manager?'<button class="btn" type="button" data-remove="'+i+'" aria-label="Удалить позицию '+(i+1)+'">Удалить</button>':'')+'</fieldset>';
+}
+export function creationItemsMarkup(){
+  return '<section class="pickup-items-section"><header><h3>Перечень товаров</h3>'+
+    '<button class="btn" type="button" id="new-pickup-item">Добавить товар</button></header>'+
+    '<p class="muted" id="new-pickup-items-empty">Необязательно. Позиции можно внести и после создания заявки.</p>'+
+    '<div id="new-pickup-items"></div></section>';
+}
+export function bindCreationItems(form,e){
+  const host=form.querySelector('#new-pickup-items'),add=form.querySelector('#new-pickup-item');
+  const help=form.querySelector('#new-pickup-items-empty'),rows=[];
+  function render(focus){
+    host.innerHTML=rows.map((r,i)=>rowMarkup(r,i,e,{creation:true})).join('');
+    help.hidden=rows.length>0;
+    add.disabled=rows.length>=100;
+    if(focus!=null)host.querySelector('[data-row="'+focus+'"]')?.focus();
+  }
+  add.onclick=()=>{if(rows.length<100){rows.push(empty());render(rows.length-1);}};
+  host.oninput=event=>{
+    const {row,key}=event.target.dataset;
+    if(rows[row]&&keys.includes(key))rows[row][key]=event.target.value;
+  };
+  host.onclick=event=>{
+    const remove=event.target.closest('[data-remove]');
+    if(remove){rows.splice(Number(remove.dataset.remove),1);render();add.focus();}
+  };
+  return ()=>rows.map(row=>({...row}));
+}
+export function bindLineItems(root,{item,clientCode,api,escape:e,loading,displayError,msg,onSave,trigger='#pickup-items-edit',editorHost='#pickup-items-editor'}){
+  const opener=root.querySelector(trigger),host=root.querySelector(editorHost);
   if(!opener||!host)return;
   const manager=item.canSetPrice;
   let rows,request=0,dirty=false;
@@ -49,12 +84,7 @@ export function bindLineItems(root,{item,clientCode,api,escape:e,loading,display
     const status=form.querySelector('#pickup-items-message'),error=form.querySelector('.error');
     const busy=()=>form.hasAttribute('aria-busy');
     function renderRows(focus){
-      target.innerHTML=rows.length?rows.map((r,i)=>'<fieldset class="pickup-item-row"><legend>Позиция '+(i+1)+'</legend>'+
-        keys.map((k,j)=>'<label class="pickup-item-'+k+'"><span>'+headers[j]+'</span>'+
-          '<input class="input" type="text" data-key="'+k+'" data-row="'+i+'" value="'+e(r[k]??'')+'" '+
-          (manager||k==='received'?'':'readonly ')+(k==='name'?'maxlength="180" required':
-          k==='unit'?'maxlength="28" required':'maxlength="24" inputmode="decimal"'+(k==='ordered'?' required':''))+'></label>').join('')+
-        (manager?'<button class="btn" type="button" data-remove="'+i+'" aria-label="Удалить позицию '+(i+1)+'">Удалить</button>':'')+'</fieldset>').join(''):
+      target.innerHTML=rows.length?rows.map((r,i)=>rowMarkup(r,i,e,{manager})).join(''):
         '<p class="muted">Добавьте первую позицию вручную, из каталога или из накладной.</p>';
       if(focus!=null)target.querySelector('[data-row="'+focus+'"]')?.focus();
     }
