@@ -87,6 +87,9 @@ try{
   await sourceRow.getByRole('button',{name:/№\d+/u}).first().click();
   await page.getByText(replacement.name,{exact:true}).waitFor();
   assert.equal(await page.locator('.waybill-file').evaluate(el=>el.scrollWidth>el.clientWidth),false);
+  assert.equal(await page.locator('.pickup-progress').count(),0);
+  assert.match(await page.locator('.pickup-details').innerText(),/Текущий этап\s+Принята/u);
+  assert.equal(await page.getByRole('heading',{name:'История этапов'}).count(),1);
   assert.equal(await page.getByRole('button',{name:'Подтвердить забор',exact:true}).count(),1);
   assert.equal(await page.getByRole('link',{name:'Скачать накладную',exact:true}).count(),1);
   await page.getByRole('button',{name:'Закрыть окно'}).click();

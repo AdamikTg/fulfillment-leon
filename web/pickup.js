@@ -1,6 +1,6 @@
 import {renderWaybill} from './waybill-card.js';
 import { describeHistory } from '../telegram/client-history.mjs';
-import { pickupAmount, pickupQuantity, pickupStatuses, pickupStages, pickupDisplayStage, pickupNextStage } from '../telegram/pickup-fields.mjs';
+import { pickupAmount, pickupQuantity, pickupStatuses, pickupDisplayStage, pickupNextStage } from '../telegram/pickup-fields.mjs';
 
 const date = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow' });
 const rubles = new Intl.NumberFormat('ru-RU', { style:'currency', currency:'RUB' });
@@ -231,8 +231,6 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
     const next = instructions[step];
     const rows = historyRows(item);
     const received=rows.find(row=>row.stage===2);
-    const progress='<ol class="pickup-progress" aria-label="Стадии заявки">'+pickupStages.map(index=>
-      '<li'+(index===step?' aria-current="step"':'')+'>'+pickupStatuses[index]+(index===step?' <small>Текущий этап</small>':'')+'</li>').join('')+'</ol>';
     const stepFields = [
       () => field('quantity','Фактическое количество','',{required:true,max:19}) +
         field('unit','Единица измерения','шт.',{required:true,max:28}),
@@ -251,7 +249,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
     openDialog('Заявка №' + escape(item.number),
       (back?'<div class="form-actions">'+button('Назад к клиенту',{id:'pickup-detail-back'})+'</div>':'')+
       '<dl class="pickup-details"><dt>Клиент</dt><dd>' + escape(item.client_name) +
-      '</dd><dt>Текущий этап</dt><dd>' + pickupStatuses[step] + '</dd></dl>' + progress +
+      '</dd><dt>Текущий этап</dt><dd>' + pickupStatuses[step] + '</dd></dl>' +
       (received?'<p><strong>Фактическая приёмка</strong> · '+escape(time.format(new Date(received.confirmed)))+' · '+
         escape(pickupQuantity(received.data.quantity)+' '+item.unit)+'</p>':'')+'<p>' + escape(price) + '</p>' + priceControls +
       (item.file_name ? renderWaybill({id:item.id,name:item.file_name,title:'Накладная',escape}) : '<p class="muted">Накладная не приложена.</p><div class="form-actions">' +
