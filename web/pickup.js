@@ -261,7 +261,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       '<p class="error" role="status" hidden></p><div class="form-actions">' +
       button('Сохранить накладную',{type:'submit',className:'primary'}) + '</div></form>') +
       lineItemsSection(item,escape) +
-      (next ? '<div id="pickup-next"><p class="muted">' + next[1] + '</p><div class="form-actions">' +
+      (next ? '<div id="pickup-next"'+(step===0?' class="pickup-next-collect"':'')+'><p class="muted">' + next[1] + '</p><div class="form-actions">' +
       button(next[0],{id:'pickup-confirm',className:'primary'}) +
       '</div></div><form id="pickup-collect" hidden>' + stepFields[step]() +
       '<p class="error" role="status" hidden></p><div class="form-actions">' +

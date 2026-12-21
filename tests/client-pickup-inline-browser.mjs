@@ -93,6 +93,20 @@ try{
   assert.equal(await page.getByRole('heading',{name:'История этапов'}).count(),1);
   assert.equal(await page.getByRole('button',{name:'Подтвердить забор',exact:true}).count(),1);
   assert.equal(await page.getByRole('link',{name:'Скачать накладную',exact:true}).count(),1);
+  const block=page.locator('.waybill-file');
+  const layout=()=>block.evaluate(el=>{
+    const a=el.querySelector('.waybill-file-icon').getBoundingClientRect();
+    const b=el.querySelector('.waybill-file-download').getBoundingClientRect();
+    const copy=el.querySelector('.waybill-file-copy').getBoundingClientRect();
+    return {icon:a.left,button:b.left,buttonTop:b.top,copy:copy.left,copyBottom:copy.bottom};
+  });
+  const narrow=await layout();
+  assert.ok(narrow.icon<narrow.copy&&narrow.buttonTop>narrow.copyBottom);
+  await page.setViewportSize({width:1100,height:850});
+  const wide=await layout();
+  assert.ok(wide.button<wide.copy&&wide.copy<wide.icon);
+  assert.equal(await page.locator('.pickup-next-collect .form-actions').evaluate(el=>getComputedStyle(el).marginTop),'12px');
+  await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'Закрыть окно'}).click();
   const fromList=(await pg.query('SELECT address,phone,planned_destination FROM pickups WHERE client_id=$1',[b.id])).rows[0];
   assert.deepEqual(fromList,{address:null,phone:null,planned_destination:null});
