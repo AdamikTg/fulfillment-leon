@@ -61,7 +61,7 @@ try{
   assert.deepEqual(Buffer.from(rows1[0].attachment),fixture.buffer);
   const replacement={...fixture,name:'LOWENGRASS_—_карточка_магазина_и_выдача_ЯМ_21_12_2026_проверка_длинного_имени_на_телефоне.pdf',buffer:Buffer.from('%PDF-1.4\nNew fixture\n%%EOF\n')};
   const waybillSection=page.getByRole('heading',{name:'Накладная',exact:true}).locator('..');
-  await waybillSection.getByRole('button',{name:'Изменить накладную'}).click();
+  await waybillSection.getByRole('button',{name:'Заменить файл накладной'}).click();
   await page.getByLabel('Файл накладной',{exact:true}).setInputFiles(replacement);
   await page.getByRole('button',{name:'Заменить накладную'}).click();
   await page.getByText(replacement.name,{exact:true}).waitFor();
@@ -136,7 +136,7 @@ try{
   await page.getByRole('button',{name:'Сохранить накладную',exact:true}).click();
   await page.getByRole('link',{name:'Скачать накладную',exact:true}).waitFor();
   await page.getByText('Накладная текущей заявки',{exact:false}).waitFor();
-  await page.getByRole('button',{name:'Редактировать позиции',exact:true}).click();
+  await page.getByRole('button',{name:'Редактировать накладную',exact:true}).click();
   const waybillItems=page.locator('#card-waybill-items-editor');
   await waybillItems.getByLabel('Наименование',{exact:true}).fill('Учебный пакет исправленный');
   await waybillItems.getByLabel('По накладной',{exact:true}).fill('14');
@@ -213,6 +213,9 @@ try{
   await page.getByRole('button',{name:'Открыть меню'}).click();
   await page.getByRole('link',{name:'Забор товара',exact:true}).click();
   await page.getByRole('button',{name:'№'+photoNumber,exact:true}).click();
+  await page.getByRole('button',{name:'Редактировать накладную',exact:true}).click();
+  await page.getByRole('button',{name:'Добавить строку',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Отмена',exact:true}).click();
   await page.getByRole('button',{name:'Распознать накладную',exact:true}).click();
   await page.getByText(/Добавлено для проверки: 1/).waitFor({timeout:38000});
   assert.equal(await page.getByLabel('Наименование',{exact:true}).inputValue(),'Коробка');

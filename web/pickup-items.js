@@ -18,7 +18,7 @@ export function itemFileWarning(item){
 }
 export function lineItemsSection(item,e){
   return '<section class="pickup-items-section"><header><h3>Перечень товаров</h3>'+
-    (item.canSetPrice||item.line_items?.length?'<button type="button" class="btn" id="pickup-items-edit" aria-expanded="false">'+
+    ((item.canSetPrice&&!item.file_name)||(!item.canSetPrice&&item.line_items?.length)?'<button type="button" class="btn" id="pickup-items-edit" aria-expanded="false">'+
       (item.canSetPrice?'Изменить позиции':'Внести принятое')+'</button>':'')+
     '</header>'+itemFileWarning(item)+pickupLineTable(item.line_items,e)+'<div id="pickup-items-editor"></div></section>';
 }
