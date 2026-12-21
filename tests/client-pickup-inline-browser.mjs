@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import express from 'express';
 import {chromium} from 'playwright';
+import {PDFDocument,StandardFonts} from 'pdf-lib';
 import appAssets from '../dist/server/index.js';
 import {PGlite} from '../.test-deps/node_modules/@electric-sql/pglite/dist/index.js';
 import chromiumPackage from '../.test-deps/node_modules/@sparticuz/chromium/build/esm/index.js';
@@ -140,6 +141,88 @@ try{
   await page.getByRole('button',{name:a.name,exact:true}).click();
   await page.getByText(replacement.name,{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Изменить забор'}).count(),0);
+
+  // The actual browser reads a synthetic photo, keeps the catalog isolated, and saves only on review.
+  const png=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=1150;canvas.height=260;
+    const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,1150,260);
+    ctx.fillStyle='black';ctx.font='32px Arial';
+    for(const [text,x] of [['Наименование',30],['Количество',480],['Ед.',680],['Цена',895]])ctx.fillText(text,x,62);
+    ctx.font='44px Arial';
+    for(const [text,x] of [['Коробка',30],['12',480],['шт.',680],['47,50',895]])ctx.fillText(text,x,125);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const imageId='00000000-0000-4000-8000-000000000212';
+  const imageUpload=await page.request.post(root+'/api/pickups',{data:{id:imageId,clientId:a.id,file:{name:'Учебный лист.png',data:png}}});
+  assert.equal(imageUpload.status(),201);
+  const photoNumber=(await imageUpload.json()).number;
+  await pg.query("INSERT INTO settings (key,value) VALUES ('catalog',$1)",[JSON.stringify({version:'test',products:[
+    {name:'Учебная коробка клиента',unit:'шт.',sku:'S1',extra:[['Номер клиента','99001']]},
+    {name:'Чужой товар',unit:'шт.',sku:'S2',extra:[['Номер клиента','99002']]}
+  ]})]);
+  await page.getByRole('button',{name:'Закрыть окно'}).click();
+  await page.getByRole('button',{name:'Открыть меню'}).click();
+  await page.getByRole('link',{name:'Забор товара',exact:true}).click();
+  await page.getByRole('button',{name:'№'+photoNumber,exact:true}).click();
+  await page.getByRole('button',{name:'Изменить позиции',exact:true}).click();
+  await page.getByRole('button',{name:'Распознать накладную',exact:true}).click();
+  await page.getByText(/Добавлено для проверки: 1/).waitFor({timeout:38000});
+  assert.equal(await page.getByLabel('Наименование',{exact:true}).inputValue(),'Коробка');
+  assert.equal(await page.getByLabel('По накладной',{exact:true}).inputValue(),'12');
+  assert.equal(await page.getByLabel('Цена за ед., ₽',{exact:true}).inputValue(),'47.50');
+  assert.deepEqual((await pg.query('SELECT line_items FROM pickups WHERE id=$1',[imageId])).rows[0].line_items,[]);
+  await page.getByLabel('Принято',{exact:true}).fill('10');
+  await page.getByRole('button',{name:'Из каталога клиента',exact:true}).click();
+  await page.getByRole('button',{name:/Учебная коробка клиента/}).click();
+  assert.equal(await page.getByRole('button',{name:/Чужой товар/}).count(),0);
+  await page.getByLabel('По накладной',{exact:true}).last().fill('2');
+  await page.getByRole('button',{name:'Добавить строку',exact:true}).click();
+  await page.getByLabel('Наименование',{exact:true}).last().fill('Ручная позиция');
+  await page.getByLabel('По накладной',{exact:true}).last().fill('3');
+  await page.getByRole('button',{name:'Сохранить позиции',exact:true}).click();
+  await page.getByRole('rowheader',{name:'Ручная позиция',exact:true}).waitFor();
+  const actual=(await pg.query('SELECT line_items,line_items_revision,waybill_version FROM pickups WHERE id=$1',[imageId])).rows[0];
+  assert.equal(actual.line_items[0].received,'10');
+  assert.equal(actual.line_items[0].price,'47.50');
+  assert.equal(actual.line_items.length,3);
+  assert.equal((await page.request.put(root+'/api/pickups/'+imageId+'/items',{data:{revision:0,waybillVersion:actual.waybill_version,rows:actual.line_items}})).status(),409);
+  const changed=actual.line_items.map((row,i)=>i===0?{...row,price:'1'}:row);
+  assert.equal((await staff.request.put(root+'/api/pickups/'+imageId+'/items',{data:{revision:actual.line_items_revision,waybillVersion:actual.waybill_version,rows:changed}})).status(),403);
+  const receiving=actual.line_items.map((row,i)=>i===0?{...row,received:'0'}:row);
+  assert.equal((await staff.request.put(root+'/api/pickups/'+imageId+'/items',{data:{revision:actual.line_items_revision,waybillVersion:actual.waybill_version,rows:receiving}})).status(),200);
+  await page.getByRole('button',{name:'Закрыть окно'}).click();
+  await page.getByRole('button',{name:'Открыть меню'}).click();
+  await page.getByRole('link',{name:'Клиенты',exact:true}).click();
+  await page.getByRole('button',{name:a.name,exact:true}).click();
+  await page.getByRole('heading',{name:'Позиции накладной',exact:true}).waitFor();
+  await page.getByRole('rowheader',{name:'Ручная позиция',exact:true}).waitFor();
+
+  const pdf=await PDFDocument.create(), sheet=pdf.addPage([600,300]), font=await pdf.embedFont(StandardFonts.Helvetica);
+  for(const [text,x] of [['Product',24],['Quantity',240],['Unit',325],['Price',440]])sheet.drawText(text,{x,y:223,size:14,font});
+  for(const [text,x] of [['Tape',24],['8',240],['pcs',325],['15.50',440]])sheet.drawText(text,{x,y:180,size:14,font});
+  const pdfId='00000000-0000-4000-8000-000000000221';
+  const pdfResult=await page.request.post(root+'/api/pickups',{data:{id:pdfId,clientId:b.id,
+    file:{name:'Учебный перечень.pdf',data:Buffer.from(await pdf.save()).toString('base64')}}});
+  assert.equal(pdfResult.status(),201);
+  const pdfNumber=(await pdfResult.json()).number;
+  await page.getByRole('button',{name:'Закрыть окно'}).click();
+  await page.getByRole('button',{name:'Открыть меню'}).click();
+  await page.getByRole('link',{name:'Забор товара',exact:true}).click();
+  await page.getByRole('button',{name:'№'+pdfNumber,exact:true}).click();
+  await page.getByRole('button',{name:'Изменить позиции',exact:true}).click();
+  await page.getByRole('button',{name:'Распознать накладную',exact:true}).click();
+  await page.getByText(/Добавлено для проверки: 1/).waitFor({timeout:38000});
+  assert.equal(await page.getByLabel('Наименование',{exact:true}).inputValue(),'Tape');
+  assert.equal(await page.getByLabel('По накладной',{exact:true}).inputValue(),'8');
+  assert.equal(await page.getByLabel('Цена за ед., ₽',{exact:true}).inputValue(),'15.50');
+  assert.deepEqual((await pg.query('SELECT line_items FROM pickups WHERE id=$1',[pdfId])).rows[0].line_items,[]);
+  await page.getByRole('button',{name:'Отмена',exact:true}).click();
+  const newer=await page.request.post(root+'/api/pickups/'+imageId+'/file/replace',{data:{file:{name:'Сверка.pdf',data:Buffer.from(await pdf.save()).toString('base64')}}});
+  assert.equal(newer.status(),200);
+  const kept=(await pg.query('SELECT line_items,waybill_version,line_items_waybill_version FROM pickups WHERE id=$1',[imageId])).rows[0];
+  assert.equal(kept.line_items.length,3);
+  assert.notEqual(kept.waybill_version,kept.line_items_waybill_version);
+  console.log('Проверено: распознавание PNG и PDF в браузере, сверка черновика, ручной ввод, изолированный каталог клиента, сохранение, права, конфликты и замена оригинала.');
   assert.deepEqual(errors,[]);
   console.log('Проверено в мобильном Chromium и локальном PostgreSQL: карточка только с накладной и документами, загрузка без полей забора, выбор другого клиента из списка, догрузка накладной, скачивание оригинала, запреты для персонала и завершённой отгрузки.');
 }catch(error){console.error((await browser.contexts()[0]?.pages()[0]?.locator('body').innerText())?.slice(-1700));throw error;}finally{await browser.close();srv.close();await pg.close();}

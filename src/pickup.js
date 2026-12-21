@@ -4,6 +4,7 @@ import { Router, json } from 'express';
 import { authenticate, sessionKey } from './auth.js';
 import { databaseBinding, transaction } from './database.js';
 import { clientHistory,validHistoryPage,pendingHistory,linkHistory } from './client-history.js';
+import { normalizePickupItems } from './pickup-items.js';
 import { OWNER } from '../telegram/command.mjs';
 import { pickupAmount, pickupFileBytes, pickupNextStage } from '../telegram/pickup-fields.mjs';
 
@@ -89,7 +90,7 @@ export function mountPickupSite(app, getDatabase) {
     const file=decodeWaybill(req.body?.file);
     if(!file)return fail(res,422,badWaybill);
     const {rows:[saved]}=await req.pickupDb.query(
-      'UPDATE pickups SET file_name=$2,attachment=$3 WHERE id=$1 AND number IS NOT NULL AND attachment IS NULL RETURNING file_name',
+      'UPDATE pickups SET file_name=$2,attachment=$3,waybill_version=waybill_version+1 WHERE id=$1 AND number IS NOT NULL AND attachment IS NULL RETURNING file_name,waybill_version',
       [id,file.name,file.bytes]);
     if(saved)return res.status(201).json(saved);
     const {rows:[existing]}=await req.pickupDb.query('SELECT file_name FROM pickups WHERE id=$1 AND number IS NOT NULL',[id]);
@@ -112,12 +113,38 @@ export function mountPickupSite(app, getDatabase) {
       if(current.file_name===file.name&&Buffer.from(current.attachment).equals(file.bytes))return 200;
       await client.query('INSERT INTO pickup_waybill_revisions(pickup_id,file_name,attachment) VALUES ($1,$2,$3)',
         [id,current.file_name,current.attachment]);
-      await client.query('UPDATE pickups SET file_name=$2,attachment=$3 WHERE id=$1',[id,file.name,file.bytes]);
+      await client.query('UPDATE pickups SET file_name=$2,attachment=$3,waybill_version=waybill_version+1 WHERE id=$1',[id,file.name,file.bytes]);
       return 200;
     });
     if(outcome===404)return fail(res,404,'Заявка не найдена.');
     if(outcome===409)return fail(res,409,'В заявке пока нет накладной. Обновите карточку.');
     res.json({file_name:file.name});
+  });
+  router.put('/:id/items', json({limit:'72kb'}), async(req,res)=>{
+    const id=req.params.id, revision=req.body?.revision, waybillVersion=req.body?.waybillVersion;
+    const rows=normalizePickupItems(req.body?.rows);
+    if(!valid(id,uuid))return fail(res,404,'Заявка не найдена.');
+    if(!Number.isSafeInteger(revision)||revision<0||!Number.isSafeInteger(waybillVersion)||waybillVersion<0||!rows)return fail(res,422,'Проверьте наименование, единицу измерения, количества и цену в каждой строке.');
+    const result=await transaction(req.pickupDb,async client=>{
+      const {rows:[current]}=await client.query(
+        'SELECT line_items,line_items_revision,waybill_version FROM pickups WHERE id=$1 AND number IS NOT NULL FOR UPDATE',[id]);
+      if(!current)return 404;
+      if(current.line_items_revision!==revision||current.waybill_version!==waybillVersion)return 409;
+      if(!req.canManagePickup){
+        const withoutActual=items=>items.map(({name,unit,ordered,price})=>[name,unit,ordered,price]);
+        if(JSON.stringify(withoutActual(rows))!==JSON.stringify(withoutActual(current.line_items)))return 403;
+      }
+      const {rows:[saved]}=await client.query(
+        'UPDATE pickups SET line_items=$2::jsonb,line_items_revision=line_items_revision+1,'+
+        'line_items_waybill_version=CASE WHEN $3::boolean THEN waybill_version ELSE line_items_waybill_version END '+
+        'WHERE id=$1 RETURNING line_items,line_items_revision,waybill_version,line_items_waybill_version',
+        [id,JSON.stringify(rows),req.canManagePickup]);
+      return saved;
+    });
+    if(result===404)return fail(res,404,'Заявка не найдена.');
+    if(result===409)return fail(res,409,'Позиции или накладная изменились. Откройте заявку заново.');
+    if(result===403)return fail(res,403,'Сотрудник может менять только принятое количество.');
+    res.json(result);
   });
   router.use(json({ limit: '4kb' }));
 
@@ -207,18 +234,18 @@ export function mountPickupSite(app, getDatabase) {
         )
         ORDER BY d.created DESC,d.rowid DESC LIMIT $3 OFFSET $4`,[id,client.name,limit+1,page*limit]),
       req.pickupDb.query(`
-        SELECT p.id,p.number,p.submitted,p.address,p.phone,p.planned_destination,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,
+        SELECT p.id,p.number,p.submitted,p.address,p.phone,p.planned_destination,p.file_name,p.collected,p.quantity,p.unit,p.collected_comment,p.line_items,p.waybill_version,p.line_items_waybill_version,
           ${latestStage}, ${stageHistory}
         FROM pickups p WHERE p.client_id=$1 AND p.number IS NOT NULL
         ORDER BY (COALESCE((SELECT max(stage) FROM pickup_stages WHERE pickup_id=p.id),0)<4) DESC,p.number DESC
         LIMIT 1`,[id]),
       req.pickupDb.query(`
-        SELECT id,number,file_name,submitted FROM pickups
+        SELECT id,number,file_name,submitted,line_items,waybill_version,line_items_waybill_version FROM pickups
         WHERE client_id=$1 AND number IS NOT NULL AND attachment IS NOT NULL
         ORDER BY number DESC LIMIT 1`,[id]),
     ]);
     const pickup=pickups.rows[0]??null;
-    const waybill=pickup?.file_name?{id:pickup.id,number:pickup.number,file_name:pickup.file_name}:lastWaybill.rows[0]??null;
+    const waybill=pickup?.file_name?{id:pickup.id,number:pickup.number,file_name:pickup.file_name,line_items:pickup.line_items,waybill_version:pickup.waybill_version,line_items_waybill_version:pickup.line_items_waybill_version}:lastWaybill.rows[0]??null;
     res.json({documents:documents.rows.slice(0,limit),next:documents.rows.length>limit?page+1:null,pickup,waybill});
   });
   router.get('/clients/:id/history',async (req,res)=>{
@@ -239,7 +266,7 @@ export function mountPickupSite(app, getDatabase) {
   router.get('/:id', async (req, res) => {
     if (!valid(req.params.id, uuid)) return fail(res, 404, 'Заявка не найдена.');
     const { rows: [item] } = await req.pickupDb.query(
-      'SELECT ' + fields + ',client_name,planned_destination,price,' + latestStage + ',' + stageHistory + ' FROM pickups p WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
+      'SELECT ' + fields + ',client_name,client_id,planned_destination,price,line_items,line_items_revision,waybill_version,line_items_waybill_version,' + latestStage + ',' + stageHistory + ' FROM pickups p WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
     if (!item) return fail(res, 404, 'Заявка не найдена.');
     res.json({ ...item, canSetPrice: req.canManagePickup });
   });

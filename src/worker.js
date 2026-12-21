@@ -258,7 +258,9 @@ export default {
         'Cache-Control':/^\/(?:chunk|spreadsheet)-[A-Z0-9]+\.js$/.test(url.pathname)
           ?'public, max-age=31536000, immutable'
           :asset.type.startsWith('font')?'public, max-age=86400':'no-cache',
-        'Content-Security-Policy':"default-src 'self'; style-src 'self'; script-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'self'",
+        'Content-Security-Policy':url.pathname==='/ocr/worker.js'
+          ?"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'none'; object-src 'none'"
+          :"default-src 'self'; style-src 'self'; script-src 'self'; frame-src blob:; object-src 'none'; base-uri 'none'; form-action 'self'",
       }});
     } catch(error) {
       console.error('Reestr:',error.message);

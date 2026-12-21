@@ -485,3 +485,33 @@ dialog.client-card-dialog {width:min(1020px,calc(100% - 24px))}
   .waybill-file {grid-template-columns:38px minmax(0,1fr)}
   .waybill-file .waybill-file-download {grid-column:1/-1;width:100%}
 }
+
+.pickup-items-section {margin-block:16px;padding:12px;border:1px solid var(--rule);border-radius:var(--radius);min-width:0}
+.pickup-items-section header {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pickup-items-section h3,.client-waybill-items h4 {margin:0;font-size:1rem}
+.client-waybill-items {margin-top:12px}
+.pickup-items-scroll {margin-top:8px;max-width:100%;overflow-x:auto}
+.pickup-items-table {width:100%;min-width:36rem}
+.pickup-items-table tbody th {max-width:18rem;white-space:normal;overflow-wrap:anywhere;background:var(--white)}
+.pickup-items-table td {white-space:nowrap}
+.pickup-item-editor {margin-top:12px}
+.pickup-items-tools,.pickup-items-options {display:flex;gap:6px;flex-wrap:wrap}
+.pickup-items-options {max-height:14rem;overflow:auto;margin-block:8px}
+.pickup-item-row {margin:0 0 8px;padding:8px;border:1px solid var(--rule);border-radius:var(--radius);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;min-width:0}
+.pickup-item-row label {display:grid;gap:3px;min-width:0}
+.pickup-item-row label:first-of-type {grid-column:1/-1}
+.pickup-item-row button {justify-self:start;grid-column:1/-1}
+.pickup-item-row .input {width:100%;min-width:0}
+.pickup-item-row input[readonly] {background:var(--surface)}
+@media(max-width:600px){.pickup-item-row {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.pickup-line-mobile-label {display:none}
+@media(max-width:600px){
+  .pickup-items-table {min-width:0;display:block;border:0}
+  .pickup-items-table thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .pickup-items-table tbody {display:grid;gap:7px}
+  .pickup-items-table tbody tr {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;padding:8px;gap:4px 7px;border:1px solid var(--rule);border-radius:8px;background:var(--surface)}
+  .pickup-items-table tbody th {grid-column:1/3;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);font-weight:650;font-size:.86rem}
+  .pickup-items-table tbody td {padding:2px 0 0;border:0;text-align:left;overflow-wrap:anywhere;white-space:normal}
+  .pickup-items-table .pickup-line-unit {text-align:right;color:var(--muted);font-size:.77rem}
+  .pickup-line-mobile-label {display:block;margin-bottom:1px;color:var(--muted);font-size:.66rem;line-height:1.2}
+}

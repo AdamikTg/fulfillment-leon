@@ -193,3 +193,9 @@ CREATE TABLE IF NOT EXISTS pickup_history_links (
 );
 
 CREATE INDEX IF NOT EXISTS pickups_pending_notice ON pickups (number) WHERE delivery='pending';
+
+-- Position records are kept independently of invoices, stage totals and stock.
+ALTER TABLE pickups ADD COLUMN IF NOT EXISTS line_items JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE pickups ADD COLUMN IF NOT EXISTS line_items_revision INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pickups ADD COLUMN IF NOT EXISTS waybill_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pickups ADD COLUMN IF NOT EXISTS line_items_waybill_version INTEGER;

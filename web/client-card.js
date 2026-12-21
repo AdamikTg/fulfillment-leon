@@ -1,3 +1,4 @@
+import {itemFileWarning,pickupLineTable} from './pickup-items.js';
 import {documentIcon,invoiceIcon,renderWaybill} from './waybill-card.js';
 import {dateText,money} from '../src/shared.js';
 
@@ -17,6 +18,7 @@ export function renderClientCard(card,{escape:e,download='',page=0,canManage=fal
   return '<section class="client-card-section client-files-panel"><header class="client-card-section-head"><h3>'+documentIcon+'Накладная</h3>'+
       (canAttach?editButton('card-edit-waybill',same,'накладную'):'')+'</header><div id="card-waybill-editor"></div>'+
     (waybill?renderWaybill({id:waybill.id,name:waybill.file_name,meta:(same?'Накладная текущей заявки':pickup?'Накладная предыдущей заявки':'Последняя накладная клиента')+' · №'+waybill.number,escape:e}):'<p class="muted">Накладная пока не приложена.</p>')+
+    (waybill?.line_items?.length?'<div class="client-waybill-items"><h4>Позиции накладной</h4>'+itemFileWarning(waybill)+pickupLineTable(waybill.line_items,e)+'</div>':'')+
     '</section><section class="client-card-section client-files-panel"><h3>'+invoiceIcon+'История документов</h3>'+output+
     ((page||card.next!=null)?'<div class="form-actions">'+(page?'<button class="btn" id="card-prev" type="button">Назад</button>':'')+
       (card.next!=null?'<button class="btn" id="card-next" type="button">Следующие</button>':'')+'</div>':'')+'</section>';

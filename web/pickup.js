@@ -1,3 +1,4 @@
+import {bindLineItems,lineItemsSection} from './pickup-items.js';
 import {renderWaybill} from './waybill-card.js';
 import { describeHistory } from '../telegram/client-history.mjs';
 import { pickupAmount, pickupQuantity, pickupStatuses, pickupDisplayStage, pickupNextStage } from '../telegram/pickup-fields.mjs';
@@ -259,6 +260,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       '<small id="pickup-file-help" class="muted">До 2,5 МБ. Файл сохранится только в этой заявке.</small></div>' +
       '<p class="error" role="status" hidden></p><div class="form-actions">' +
       button('Сохранить накладную',{type:'submit',className:'primary'}) + '</div></form>') +
+      lineItemsSection(item,escape) +
       (next ? '<div id="pickup-next"><p class="muted">' + next[1] + '</p><div class="form-actions">' +
       button(next[0],{id:'pickup-confirm',className:'primary'}) +
       '</div></div><form id="pickup-collect" hidden>' + stepFields[step]() +
@@ -270,6 +272,10 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         (row.summary ? '<div>' + escape(row.summary) + '</div>' : '') +
         '<div data-stage-delivery="' + row.stage + '" role="status">' + deliveryText(row) + '</div></li>').join('') +
       '</ol></section>');
+    bindLineItems(dialog,{item,clientCode:getClients().find(x=>x.id===item.client_id)?.code,api,escape,loading,displayError,msg,onSave:saved=>{
+      showNotice('Позиции сохранены.');
+      detail(view,{...item,...saved},canManage,{back});
+    }});
     dialog.querySelector('#pickup-detail-back')?.addEventListener('click',back);
     const priceForm = dialog.querySelector('#pickup-price');
     if (priceForm) {

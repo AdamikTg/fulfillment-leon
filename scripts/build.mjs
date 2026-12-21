@@ -28,6 +28,17 @@ for(const [id,family,weights] of fonts) {
   }
 }
 assets['/style.css']=['text/css; charset=utf-8',Buffer.from(faces.join('\n')+'\n'+css)];
+if(!pages) {
+  // OCR assets are served from this site. Waybills stay in the user's browser.
+  for(const [name,file,type] of [
+    ['tesseract.js','tesseract.js/dist/tesseract.min.js','text/javascript; charset=utf-8'],
+    ['worker.js','tesseract.js/dist/worker.min.js','text/javascript; charset=utf-8'],
+    ['core.wasm.js','tesseract.js-core/tesseract-core-lstm.wasm.js','text/javascript; charset=utf-8'],
+    ['rus.traineddata.gz','@tesseract.js-data/rus/4.0.0_best_int/rus.traineddata.gz','application/gzip'],
+    ['pdf.mjs','pdfjs-dist/legacy/build/pdf.min.mjs','text/javascript; charset=utf-8'],
+    ['pdf.worker.mjs','pdfjs-dist/legacy/build/pdf.worker.min.mjs','text/javascript; charset=utf-8'],
+  ]) assets['/ocr/'+name]=[type,await readFile('node_modules/'+file)];
+}
 if(pages) {
   for(const [path,[,data]] of Object.entries(assets)) {
     const file=join('dist/pages',path.slice(1));
