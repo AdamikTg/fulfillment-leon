@@ -78,7 +78,7 @@ try{
   await page.getByRole('link',{name:'Забор товара',exact:true}).click();
   await page.getByRole('button',{name:'Добавить забор'}).click();
   await page.getByLabel('Клиент',{exact:true}).selectOption(b.id);
-  await page.getByRole('button',{name:'Добавить товар',exact:true}).click();
+  assert.equal(await page.getByLabel('Цена за ед., ₽',{exact:true}).count(),1);
   await page.getByLabel('Наименование',{exact:true}).fill('Учебный пакет');
   await page.getByLabel('По накладной',{exact:true}).fill('15');
   await page.getByLabel('Цена за ед., ₽',{exact:true}).fill('25');
@@ -213,7 +213,6 @@ try{
   await page.getByRole('button',{name:'Открыть меню'}).click();
   await page.getByRole('link',{name:'Забор товара',exact:true}).click();
   await page.getByRole('button',{name:'№'+photoNumber,exact:true}).click();
-  await page.getByRole('button',{name:'Изменить позиции',exact:true}).click();
   await page.getByRole('button',{name:'Распознать накладную',exact:true}).click();
   await page.getByText(/Добавлено для проверки: 1/).waitFor({timeout:38000});
   assert.equal(await page.getByLabel('Наименование',{exact:true}).inputValue(),'Коробка');
@@ -228,8 +227,12 @@ try{
   await page.getByRole('button',{name:'Добавить строку',exact:true}).click();
   await page.getByLabel('Наименование',{exact:true}).last().fill('Ручная позиция');
   await page.getByLabel('По накладной',{exact:true}).last().fill('3');
+  await page.getByLabel('Добавить недостающие товары в каталог клиента', {exact:false}).check();
   await page.getByRole('button',{name:'Сохранить позиции',exact:true}).click();
   await page.getByRole('rowheader',{name:'Ручная позиция',exact:true}).waitFor();
+  const catalogAfter=JSON.parse((await pg.query("SELECT value FROM settings WHERE key='catalog'")).rows[0].value);
+  assert.deepEqual(catalogAfter.products.map(x=>x.name).sort(),['Учебная коробка клиента','Чужой товар','Коробка','Ручная позиция'].sort());
+  assert.deepEqual(catalogAfter.products.find(x=>x.name==='Коробка').extra,[['Номер клиента','99001']]);
   const actual=(await pg.query('SELECT line_items,line_items_revision,waybill_version FROM pickups WHERE id=$1',[imageId])).rows[0];
   assert.equal(actual.line_items[0].received,'10');
   assert.equal(actual.line_items[0].price,'47.50');
@@ -237,6 +240,7 @@ try{
   assert.equal((await page.request.put(root+'/api/pickups/'+imageId+'/items',{data:{revision:0,waybillVersion:actual.waybill_version,rows:actual.line_items}})).status(),409);
   const changed=actual.line_items.map((row,i)=>i===0?{...row,price:'1'}:row);
   assert.equal((await staff.request.put(root+'/api/pickups/'+imageId+'/items',{data:{revision:actual.line_items_revision,waybillVersion:actual.waybill_version,rows:changed}})).status(),403);
+  assert.equal((await staff.request.put(root+'/api/pickups/'+imageId+'/items',{data:{revision:actual.line_items_revision,waybillVersion:actual.waybill_version,rows:actual.line_items,addCatalog:true}})).status(),403);
   const receiving=actual.line_items.map((row,i)=>i===0?{...row,received:'0'}:row);
   assert.equal((await staff.request.put(root+'/api/pickups/'+imageId+'/items',{data:{revision:actual.line_items_revision,waybillVersion:actual.waybill_version,rows:receiving}})).status(),200);
   await page.getByRole('button',{name:'Закрыть окно'}).click();
@@ -258,7 +262,6 @@ try{
   await page.getByRole('button',{name:'Открыть меню'}).click();
   await page.getByRole('link',{name:'Забор товара',exact:true}).click();
   await page.getByRole('button',{name:'№'+pdfNumber,exact:true}).click();
-  await page.getByRole('button',{name:'Изменить позиции',exact:true}).click();
   await page.getByRole('button',{name:'Распознать накладную',exact:true}).click();
   await page.getByText(/Добавлено для проверки: 1/).waitFor({timeout:38000});
   assert.equal(await page.getByLabel('Наименование',{exact:true}).inputValue(),'Tape');
@@ -272,6 +275,14 @@ try{
   assert.equal(kept.line_items.length,3);
   assert.notEqual(kept.waybill_version,kept.line_items_waybill_version);
   console.log('Проверено: распознавание PNG и PDF в браузере, сверка черновика, ручной ввод, изолированный каталог клиента, сохранение, права, конфликты и замена оригинала.');
+  // Saving the same list with catalog addition enabled doesn't create duplicates.
+  const finalRevision=(await pg.query('SELECT line_items_revision,waybill_version FROM pickups WHERE id=$1',[imageId])).rows[0];
+  const duplicate=await page.request.put(root+'/api/pickups/'+imageId+'/items',{
+    data:{revision:finalRevision.line_items_revision,waybillVersion:finalRevision.waybill_version,rows:receiving,addCatalog:true}
+  });
+  assert.equal(duplicate.status(),200);
+  assert.equal((await duplicate.json()).catalogAdded,0);
+  assert.deepEqual(JSON.parse((await pg.query("SELECT value FROM settings WHERE key='catalog'")).rows[0].value),catalogAfter);
   assert.deepEqual(errors,[]);
   console.log('Проверено в мобильном Chromium и локальном PostgreSQL: карточка только с накладной и документами, загрузка без полей забора, выбор другого клиента из списка, догрузка накладной, скачивание оригинала, запреты для персонала и завершённой отгрузки.');
 }catch(error){console.error((await browser.contexts()[0]?.pages()[0]?.locator('body').innerText())?.slice(-1700));throw error;}finally{await browser.close();srv.close();await pg.close();}

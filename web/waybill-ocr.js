@@ -1,4 +1,4 @@
-import {readWaybillLines} from '../src/pickup-items.js';
+import {readMarketplaceHandover,readWaybillLines} from '../src/pickup-items.js';
 const assets=new URL('/ocr/',location.origin);
 const url=name=>new URL(name,assets).href;
 let script;
@@ -74,8 +74,9 @@ export async function inspectWaybill(file){
     for(let i=1;i<=Math.min(doc.numPages,3)&&!cancelled;i++){
       const page=await doc.getPage(i);
       const content=await page.getTextContent();
-      const textRows=readWaybillLines(pdfRows(content.items));
-      if(textRows.length){
+      const handover=readMarketplaceHandover(content.items);
+      const textRows=handover??readWaybillLines(pdfRows(content.items));
+      if(handover!==null||textRows.length){
         rows.push(...textRows);
       }else{
         const box=page.getViewport({scale:1});

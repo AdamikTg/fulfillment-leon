@@ -262,6 +262,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       '<small id="pickup-file-help" class="muted">До 2,5 МБ. Файл сохранится только в этой заявке.</small></div>' +
       '<p class="error" role="status" hidden></p><div class="form-actions">' +
       button('Сохранить накладную',{type:'submit',className:'primary'}) + '</div></form>') +
+      (item.canSetPrice&&item.file_name?'<div class="pickup-ocr-action"><button type="button" class="btn" id="pickup-items-recognize">Распознать накладную</button></div>':'')+
       lineItemsSection(item,escape) +
       (next ? '<div id="pickup-next"'+(step===0?' class="pickup-next-collect"':'')+'><p class="muted">' + next[1] + '</p><div class="form-actions">' +
       button(next[0],{id:'pickup-confirm',className:'primary'}) +
@@ -274,8 +275,8 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
         (row.summary ? '<div>' + escape(row.summary) + '</div>' : '') +
         '<div data-stage-delivery="' + row.stage + '" role="status">' + deliveryText(row) + '</div></li>').join('') +
       '</ol></section>');
-    bindLineItems(dialog,{item,clientCode:getClients().find(x=>x.id===item.client_id)?.code,api,escape,loading,displayError,msg,onSave:saved=>{
-      showNotice('Позиции сохранены.');
+    bindLineItems(dialog,{item,clientCode:getClients().find(x=>x.id===item.client_id)?.code,api,escape,loading,displayError,msg,onSave:(saved,addCatalog)=>{
+      showNotice(addCatalog?'Позиции сохранены. Новых товаров в каталоге: '+saved.catalogAdded+'.':'Позиции сохранены.');
       detail(view,{...item,...saved},canManage,{back});
     }});
     dialog.querySelector('#pickup-detail-back')?.addEventListener('click',back);

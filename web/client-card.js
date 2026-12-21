@@ -18,6 +18,7 @@ export function renderClientCard(card,{escape:e,download='',page=0,canManage=fal
   return '<section class="client-card-section client-files-panel"><header class="client-card-section-head"><h3>'+documentIcon+'Накладная</h3>'+
       (canAttach?editButton('card-edit-waybill',same,'накладную'):'')+'</header><div id="card-waybill-editor"></div>'+
     (waybill?renderWaybill({id:waybill.id,name:waybill.file_name,meta:(same?'Накладная текущей заявки':pickup?'Накладная предыдущей заявки':'Последняя накладная клиента')+' · №'+waybill.number,escape:e}):'<p class="muted">Накладная пока не приложена.</p>')+
+    (canManage&&waybill?'<div class="pickup-ocr-action"><button type="button" class="btn" id="card-items-recognize">Распознать накладную</button></div>':'')+
     (waybill?'<section class="client-waybill-items"><header class="client-waybill-items-head"><h4>Позиции накладной</h4>'+
       (canManage||waybill.line_items?.length?'<button class="btn" type="button" id="card-edit-waybill-items" aria-expanded="false">'+
         (canManage?'Редактировать позиции':'Внести принятое')+'</button>':'')+'</header>'+

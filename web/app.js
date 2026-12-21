@@ -793,8 +793,8 @@ async function showClientCard(client,page=0){
     bindClientCardEditors(content,card,client,back);
     if(card.waybill)bindLineItems(content,{
       item:{...card.waybill,canSetPrice:desk.canManagePickups},clientCode:client.code,
-      api,escape,loading,displayError,msg,trigger:'#card-edit-waybill-items',editorHost:'#card-waybill-items-editor',
-      onSave:()=>{showNotice('Позиции накладной сохранены.');back();},
+      api,escape,loading,displayError,msg,trigger:'#card-edit-waybill-items',editorHost:'#card-waybill-items-editor',quickRead:'#card-items-recognize',
+      onSave:(saved,addCatalog)=>{showNotice(addCatalog?'Позиции сохранены. Новых товаров в каталоге: '+saved.catalogAdded+'.':'Позиции накладной сохранены.');back();},
     });
     content.querySelector('#card-prev')?.addEventListener('click',()=>showClientCard(client,page-1));
     content.querySelector('#card-next')?.addEventListener('click',()=>showClientCard(client,card.next));

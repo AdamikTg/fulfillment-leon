@@ -27,22 +27,22 @@ function rowMarkup(r,i,e,{manager=true,creation=false}={}){
     keys.map((k,j)=>[k,j]).filter(([k])=>!creation||k!=='received').map(([k,j])=>
       '<label class="pickup-item-'+k+'"><span>'+headers[j]+'</span>'+
       '<input class="input" type="text" data-key="'+k+'" data-row="'+i+'" value="'+e(r[k]??'')+'" '+
-      (manager||k==='received'?'':'readonly ')+(k==='name'?'maxlength="180" required':
-      k==='unit'?'maxlength="28" required':'maxlength="24" inputmode="decimal"'+(k==='ordered'?' required':''))+'></label>').join('')+
+      (manager||k==='received'?'':'readonly ')+(k==='name'?'maxlength="180"'+(creation?'':' required'):
+      k==='unit'?'maxlength="28"'+(creation?'':' required'):'maxlength="24" inputmode="decimal"'+(k==='ordered'&&!creation?' required':''))+'></label>').join('')+
     (manager?'<button class="btn" type="button" data-remove="'+i+'" aria-label="Удалить позицию '+(i+1)+'">Удалить</button>':'')+'</fieldset>';
 }
 export function creationItemsMarkup(){
   return '<section class="pickup-items-section"><header><h3>Перечень товаров</h3>'+
     '<button class="btn" type="button" id="new-pickup-item">Добавить товар</button></header>'+
-    '<p class="muted" id="new-pickup-items-empty">Необязательно. Позиции можно внести и после создания заявки.</p>'+
+    '<p class="muted" id="new-pickup-items-empty">Можно оставить пустым и внести товары позже.</p>'+
     '<div id="new-pickup-items"></div></section>';
 }
 export function bindCreationItems(form,e){
   const host=form.querySelector('#new-pickup-items'),add=form.querySelector('#new-pickup-item');
-  const help=form.querySelector('#new-pickup-items-empty'),rows=[];
+  const help=form.querySelector('#new-pickup-items-empty'),rows=[empty()];
   function render(focus){
     host.innerHTML=rows.map((r,i)=>rowMarkup(r,i,e,{creation:true})).join('');
-    help.hidden=rows.length>0;
+    help.hidden=rows.some(row=>row.name||row.ordered||row.price);
     add.disabled=rows.length>=100;
     if(focus!=null)host.querySelector('[data-row="'+focus+'"]')?.focus();
   }
@@ -55,16 +55,17 @@ export function bindCreationItems(form,e){
     const remove=event.target.closest('[data-remove]');
     if(remove){rows.splice(Number(remove.dataset.remove),1);render();add.focus();}
   };
-  return ()=>rows.map(row=>({...row}));
+  render();
+  return ()=>rows.filter(row=>row.name.trim()||row.ordered.trim()||row.price.trim()||row.unit.trim()!=='шт.').map(row=>({...row}));
 }
-export function bindLineItems(root,{item,clientCode,api,escape:e,loading,displayError,msg,onSave,trigger='#pickup-items-edit',editorHost='#pickup-items-editor'}){
+export function bindLineItems(root,{item,clientCode,api,escape:e,loading,displayError,msg,onSave,trigger='#pickup-items-edit',editorHost='#pickup-items-editor',quickRead='#pickup-items-recognize'}){
   const opener=root.querySelector(trigger),host=root.querySelector(editorHost);
   if(!opener||!host)return;
   const manager=item.canSetPrice;
   let rows,request=0,dirty=false;
   const close=()=>{request++;host.replaceChildren();opener.setAttribute('aria-expanded','false');opener.focus();};
-  opener.onclick=()=>{
-    if(host.firstChild){host.querySelector('input,button')?.focus();return;}
+  const open=(focus=true)=>{
+    if(host.firstChild){if(focus)host.querySelector('input,button')?.focus();return;}
     rows=(item.line_items??[]).map(r=>({...r}));
     dirty=false;
     const token=++request;
@@ -72,11 +73,12 @@ export function bindLineItems(root,{item,clientCode,api,escape:e,loading,display
     host.innerHTML='<form class="pickup-item-editor">'+
       (manager?'<p class="muted">Сверьте позиции с оригиналом. «Принято» заполняется после фактического пересчёта.</p>'+
       '<div class="pickup-items-tools">'+
-      (item.file_name?'<button class="btn" type="button" id="pickup-items-ocr">Распознать накладную</button>':'')+
+      (item.file_name?'<button class="btn" type="button" id="pickup-items-ocr">Прочитать файл ещё раз</button>':'')+
       '<button class="btn" type="button" id="pickup-items-catalog">Из каталога клиента</button>'+
       '<button class="btn" type="button" id="pickup-items-add">Добавить строку</button></div><div id="pickup-items-catalog-list"></div>':
       '<p class="muted">Укажите принятое количество по каждой позиции. Остальные поля меняет руководство.</p>')+
       '<p class="muted" role="status" id="pickup-items-message"></p><div id="pickup-item-rows"></div>'+
+      (manager&&clientCode?'<label class="pickup-catalog-add"><input type="checkbox" name="addCatalog"><span>Добавить недостающие товары в каталог клиента <small>Остатки не изменятся</small></span></label>':'')+
       '<p class="error" role="status" hidden></p>'+
       '<div class="form-actions"><button class="btn" type="button" id="pickup-items-cancel">Отмена</button>'+
       '<button class="btn primary" type="submit">Сохранить позиции</button></div></form>';
@@ -91,7 +93,11 @@ export function bindLineItems(root,{item,clientCode,api,escape:e,loading,display
     function append(items,{ocr=false}={}){
       const size=rows.length;
       const seen=new Set(rows.filter(r=>r.name).map(r=>r.name.trim().toLocaleLowerCase('ru')));
+      const key=r=>[r.name.trim().toLocaleLowerCase('ru'),r.ordered,r.unit?.toLocaleLowerCase('ru'),r.price||''].join('\u0000');
+      const old=new Map();
+      if(ocr)for(const row of rows)old.set(key(row),(old.get(key(row))??0)+1);
       for(const row of items){
+        if(ocr&&old.get(key(row))>0){old.set(key(row),old.get(key(row))-1);continue;}
         const name=row.name.trim().toLocaleLowerCase('ru');
         if(rows.length>=100)break;
         if(!ocr&&name&&seen.has(name))continue;
@@ -167,20 +173,28 @@ export function bindLineItems(root,{item,clientCode,api,escape:e,loading,display
     form.onsubmit=event=>{
       event.preventDefault();
       if(busy())return;
-      if(!dirty&&!(manager&&itemFileWarning(item))){close();return;}
+      const addCatalog=form.elements.addCatalog?.checked===true;
+      if(!dirty&&!addCatalog&&!(manager&&itemFileWarning(item))){close();return;}
       const submit=event.submitter;
       form.setAttribute('aria-busy','true');displayError(error,'');
       return loading(submit,'Сохраняем…',async()=>{
         try{
           const saved=await api('/api/pickups/'+encodeURIComponent(item.id)+'/items','PUT',{
-            revision:item.line_items_revision,waybillVersion:item.waybill_version,rows,
+            revision:item.line_items_revision,waybillVersion:item.waybill_version,rows,addCatalog,
           });
-          if(form.isConnected)onSave(saved);
+          if(form.isConnected)onSave(saved,addCatalog);
         }catch(problem){displayError(error,msg(problem));}
         finally{form.removeAttribute('aria-busy');}
       });
     };
     renderRows();
-    form.querySelector('input:not([readonly]),button')?.focus();
+    if(focus)form.querySelector('input:not([readonly]),button')?.focus();
+  };
+  opener.onclick=()=>open();
+  const quick=root.querySelector(quickRead);
+  if(quick)quick.onclick=()=>{
+    open(false);
+    host.querySelector('#pickup-items-ocr')?.click();
+    host.querySelector('#pickup-items-message')?.scrollIntoView({block:'nearest'});
   };
 }

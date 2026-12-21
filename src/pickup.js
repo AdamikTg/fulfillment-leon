@@ -4,6 +4,7 @@ import { Router, json } from 'express';
 import { authenticate, sessionKey } from './auth.js';
 import { databaseBinding, transaction } from './database.js';
 import { clientHistory,validHistoryPage,pendingHistory,linkHistory } from './client-history.js';
+import { addPickupCatalogItems } from './pickup-catalog.js';
 import { normalizePickupItems } from './pickup-items.js';
 import { OWNER } from '../telegram/command.mjs';
 import { pickupAmount, pickupFileBytes, pickupNextStage } from '../telegram/pickup-fields.mjs';
@@ -126,28 +127,49 @@ export function mountPickupSite(app, getDatabase) {
   });
   router.put('/:id/items', json({limit:'72kb'}), async(req,res)=>{
     const id=req.params.id, revision=req.body?.revision, waybillVersion=req.body?.waybillVersion;
+    const addCatalog=req.body?.addCatalog===true;
+    if(addCatalog&&!req.canManagePickup)return fail(res,403,'Добавлять товары из накладной может только руководство.');
     const rows=normalizePickupItems(req.body?.rows);
     if(!valid(id,uuid))return fail(res,404,'Заявка не найдена.');
     if(!Number.isSafeInteger(revision)||revision<0||!Number.isSafeInteger(waybillVersion)||waybillVersion<0||!rows)return fail(res,422,'Проверьте наименование, единицу измерения, количества и цену в каждой строке.');
     const result=await transaction(req.pickupDb,async client=>{
       const {rows:[current]}=await client.query(
-        'SELECT line_items,line_items_revision,waybill_version FROM pickups WHERE id=$1 AND number IS NOT NULL FOR UPDATE',[id]);
+        'SELECT client_id,line_items,line_items_revision,waybill_version FROM pickups WHERE id=$1 AND number IS NOT NULL FOR UPDATE',[id]);
       if(!current)return 404;
       if(current.line_items_revision!==revision||current.waybill_version!==waybillVersion)return 409;
       if(!req.canManagePickup){
         const withoutActual=items=>items.map(({name,unit,ordered,price})=>[name,unit,ordered,price]);
         if(JSON.stringify(withoutActual(rows))!==JSON.stringify(withoutActual(current.line_items)))return 403;
       }
+      let catalogAdded=0;
+      if(addCatalog&&rows.length){
+        const {rows:[customer]}=await client.query('SELECT data FROM clients WHERE id=$1',[current.client_id]);
+        const code=JSON.parse(customer?.data??'{}').code;
+        await client.query("INSERT INTO settings (key,value) VALUES ('catalog',$1) ON CONFLICT(key) DO NOTHING",
+          [JSON.stringify({version:null,products:[]})]);
+        const {rows:[catalog]}=await client.query("SELECT value FROM settings WHERE key='catalog' FOR UPDATE");
+        const result=addPickupCatalogItems(JSON.parse(catalog.value).products,rows,code);
+        if(result.error){
+          const error=new Error(result.error);error.catalogValidation=true;throw error;
+        }
+        catalogAdded=result.added.length;
+        if(catalogAdded)await client.query("UPDATE settings SET value=$1 WHERE key='catalog'",
+          [JSON.stringify({ version:randomUUID(),products:result.products })]);
+      }
       const {rows:[saved]}=await client.query(
         'UPDATE pickups SET line_items=$2::jsonb,line_items_revision=line_items_revision+1,'+
         'line_items_waybill_version=CASE WHEN $3::boolean THEN waybill_version ELSE line_items_waybill_version END '+
         'WHERE id=$1 RETURNING line_items,line_items_revision,waybill_version,line_items_waybill_version',
         [id,JSON.stringify(rows),req.canManagePickup]);
-      return saved;
+      return {...saved,catalogAdded};
+    }).catch(error=>{
+      if(error.catalogValidation)return {validationError:error.message};
+      throw error;
     });
     if(result===404)return fail(res,404,'Заявка не найдена.');
     if(result===409)return fail(res,409,'Позиции или накладная изменились. Откройте заявку заново.');
     if(result===403)return fail(res,403,'Сотрудник может менять только принятое количество.');
+    if(result.validationError)return fail(res,422,result.validationError);
     res.json(result);
   });
   router.use(json({ limit: '4kb' }));
