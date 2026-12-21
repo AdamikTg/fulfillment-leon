@@ -18,6 +18,8 @@ const system=[
 const stockTrigger=/остат|налич|каталог|на складе/iu;
 const pickupTrigger=/забор|заявк|отгруз|принял|забрал|статус/i;
 const key=value=>String(value??'').trim().replace(/^0+(?=\d)/u,'');
+// Change prose separators only. Keep hyphens inside codes and dashes in numeric ranges.
+const plainReply=value=>value.replace(/\s+(?:[—–]|-{2,})\s+/gu,': ');
 
 export async function answerClosedGroup({db,body,selection,binding,ask=requestHaiku,now=Date.now,env=process.env}){
   if(body?.chatId!==CONTEXT_PILOT_CHAT||selection?.chatId!==CONTEXT_PILOT_CHAT||
@@ -53,7 +55,7 @@ export async function answerClosedGroup({db,body,selection,binding,ask=requestHa
   }
   try{
     const reply=await ask({system,text:JSON.stringify(context),maxTokens:420},{enabled:true,key:env.CLODEX_API_KEY,timeoutMs:8500});
-    const answer=scrubGroupText(reply,1400);
+    const answer=plainReply(scrubGroupText(reply,1400));
     return answer?{status:200,answer}:{status:502};
   }catch{return {status:502};}
 }
