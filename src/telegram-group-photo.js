@@ -1,17 +1,26 @@
-import {createRequire} from 'node:module';
-import {dirname,join} from 'node:path';
+import {access} from 'node:fs/promises';
+import {dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {createWorker,OEM,PSM} from 'tesseract.js';
 import {photoMedia,parsePhotoText} from '../telegram/context-photo-parser.mjs';
 import {scrubGroupText} from '../telegram/group-context.mjs';
 
-const require=createRequire(import.meta.url);
+// Static paths make the serverless bundler trace assets opened by the OCR worker.
+const assetChecks=()=>Promise.all([
+  access(new URL('../node_modules/tesseract.js-core/tesseract-core-simd.wasm',import.meta.url)),
+  access(new URL('../node_modules/tesseract.js-core/tesseract-core.wasm',import.meta.url)),
+  access(new URL('../node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm',import.meta.url)),
+  access(new URL('../node_modules/tesseract.js-core/tesseract-core-lstm.wasm',import.meta.url)),
+  access(new URL('../node_modules/@tesseract.js-data/rus/4.0.0_best_int/rus.traineddata.gz',import.meta.url)),
+]);
+const langPath=dirname(fileURLToPath(new URL('../node_modules/@tesseract.js-data/rus/4.0.0_best_int/rus.traineddata.gz',import.meta.url)));
 export async function describePilotPhoto(encoded,{workerFactory=createWorker}={}){
   if(typeof encoded!=='string'||encoded.length>3_333_336||!/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded))return null;
   const bytes=Buffer.from(encoded,'base64');
   if(bytes.toString('base64')!==encoded||!photoMedia(bytes))return null;
   let worker,timeout,stopped=false;
   async function run(){
-    const langPath=join(dirname(require.resolve('@tesseract.js-data/rus')),'4.0.0_best_int');
+    if(workerFactory===createWorker)await assetChecks();
     worker=await workerFactory('rus',OEM.LSTM_ONLY,{langPath,cacheMethod:'none',errorHandler:()=>{}});
     if(stopped){await worker.terminate();return '';}
     await worker.setParameters({tessedit_pageseg_mode:PSM.SINGLE_BLOCK});
@@ -23,6 +32,6 @@ export async function describePilotPhoto(encoded,{workerFactory=createWorker}={}
   }
   try{
     return await Promise.race([run(),new Promise(resolve=>{timeout=setTimeout(()=>resolve(''),7500);})]);
-  }catch{return '';}
+  }catch(error){console.warn('Group photo OCR initialization failed:',error?.code==='ENOENT'?'assets missing':'worker error');return '';}
   finally{stopped=true;clearTimeout(timeout);await worker?.terminate().catch(()=>{});}
 }
