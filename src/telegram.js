@@ -6,6 +6,8 @@ import { historyRouter } from './chat-history.js';
 import { pickupBotRouter } from './pickup.js';
 import { mountTelegramPickupAction } from './telegram-pickup-action.js';
 import { transaction } from './database.js';
+import { answerClosedGroup } from './telegram-group-context.js';
+import { CONTEXT_PILOT_CHAT } from '../telegram/group-context.mjs';
 import { MODEL,requestHaiku } from './clodex-haiku.mjs';
 import { pilotIntentTokens } from '../telegram/group-pilot.mjs';
 import { reconcileGroupStock } from '../telegram/group-stock.mjs';
@@ -148,6 +150,14 @@ export function mountTelegram(app, getDatabase) {
     }
     const result=reconcileGroupStock(baseline,onDemand?[]:req.body?.observations,{source:'catalog'});
     return res.json({active:true,total:result.positive,...result});
+  });
+
+  router.post('/ai/group-context',async(req,res)=>{
+    if(!pilotKeyEnabled()||req.body?.chatId!==CONTEXT_PILOT_CHAT)return res.sendStatus(403);
+    const db=await getDatabase();
+    const [selection,binding]=await Promise.all([pilotSetting(db),pilotBinding(db,CONTEXT_PILOT_CHAT)]);
+    const result=await answerClosedGroup({db,body:req.body,selection,binding});
+    return result.status===200?res.json({answer:result.answer}):res.sendStatus(result.status);
   });
 
   router.get('/status', async (_req, res) => {
