@@ -8,7 +8,7 @@ const isMember = member => ['member', 'administrator', 'creator'].includes(membe
 const isOwnerChat = (chat, from) => chat?.type === 'private' &&
   String(chat.id) === OWNER && String(from?.id) === OWNER;
 
-export function createBot({ telegram, site, username, stats, pickup, operator, history, pilot, now = Date.now }) {
+export function createBot({ telegram, site, username, stats, pickup, operator, history, pilot, waybill, now = Date.now }) {
   let reset;
   const ignoreUnavailableChat = error => {
     if (![400, 403].includes(error.code)) throw error;
@@ -124,6 +124,7 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
   }
 
   async function handle(update) {
+    if (waybill && await waybill.handle(update)) return;
     if (pilot && await pilot.handle(update).catch(()=>{console.error('Не удалось обработать событие ИИ-пилота.');return false;})) return;
     if (history && await history(update)) return;
     if (operator && await operator(update)) return;
@@ -145,6 +146,7 @@ export function createBot({ telegram, site, username, stats, pickup, operator, h
       if (result.primary===false && history?.registerGroup) {
         await history.registerGroup(chat,{notify:false});
       }
+      if (waybill) await waybill.discover(membership).catch(()=>console.warn('Не удалось определить назначение группы.'));
       return;
     }
 

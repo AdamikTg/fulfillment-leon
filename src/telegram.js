@@ -4,6 +4,7 @@ import { activeStaff } from './telegram-staff.js';
 import { operatorRouter } from './operator.js';
 import { historyRouter } from './chat-history.js';
 import { pickupBotRouter } from './pickup.js';
+import { mountTelegramWaybill } from './telegram-waybill.js';
 import { mountTelegramPickupAction } from './telegram-pickup-action.js';
 import { transaction } from './database.js';
 import { describePilotPhoto } from './telegram-group-photo.js';
@@ -66,6 +67,7 @@ export function mountTelegram(app, getDatabase) {
     if(description===null)return res.sendStatus(422);
     return res.json({description});
   });
+  mountTelegramWaybill(router,getDatabase);
   router.use(express.json({limit: '24kb'}));
   mountTelegramPickupAction(router,getDatabase);
 

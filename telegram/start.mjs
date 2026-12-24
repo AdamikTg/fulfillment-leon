@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { createGroupWaybill } from './group-waybill.mjs';
 import { createBot } from './bot.mjs';
 import { createGroupPickupAction } from './group-pickup-action.mjs';
 import { createPickupBot } from './pickup.mjs';
@@ -54,7 +55,7 @@ async function main() {
     for (let attempt = 0; ; attempt++) {
       try { return await request(new URL('/api/telegram' + route, base), options, 18000); }
       catch (error) {
-        if (['/reset','/pickups/notices/next','/pickups/stage-notices/next'].includes(route) || attempt >= 1 || (error.code >= 400 && error.code < 500 && error.code !== 429)) throw error;
+        if (['/reset','/waybill/claim','/pickups/notices/next','/pickups/stage-notices/next'].includes(route) || attempt >= 1 || (error.code >= 400 && error.code < 500 && error.code !== 429)) throw error;
         await sleep(600);
       }
     }
@@ -92,7 +93,8 @@ async function main() {
   const commandMenu=createGroupCommandMenu({telegram,site});
   const enrollment=createGroupEnrollment({telegram,site,botId,stateDir:TELEGRAM_STATE_DIR});
   await enrollment.restore();
-  const bot = createBot({ telegram, site, username, stats, pickup, operator, history,pilot,commandMenu,enrollment });
+  const waybill=createGroupWaybill({telegram,site,download});
+  const bot = createBot({ telegram, site, username, stats, pickup, operator, history,pilot,commandMenu,enrollment,waybill });
   // Menu registration must not delay polling or stop order handling.
   void commandMenu.restore();
   console.log('Telegram-бот запущен.');

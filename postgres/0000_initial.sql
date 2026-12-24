@@ -199,3 +199,18 @@ ALTER TABLE pickups ADD COLUMN IF NOT EXISTS line_items JSONB NOT NULL DEFAULT '
 ALTER TABLE pickups ADD COLUMN IF NOT EXISTS line_items_revision INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE pickups ADD COLUMN IF NOT EXISTS waybill_version INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE pickups ADD COLUMN IF NOT EXISTS line_items_waybill_version INTEGER;
+
+-- A waybill and its routing receipt are committed atomically. An uncertain Telegram
+-- send is not automatically repeated, since a timeout might follow successful delivery.
+CREATE TABLE IF NOT EXISTS telegram_waybill_intake (
+  pickup_id UUID PRIMARY KEY REFERENCES pickups(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL REFERENCES clients(id),
+  source_chat BIGINT NOT NULL,
+  source_message BIGINT NOT NULL,
+  dispatch_chat BIGINT NOT NULL CHECK (dispatch_chat<>source_chat),
+  content_hash TEXT NOT NULL,
+  file_unique_id TEXT,
+  review BOOLEAN NOT NULL,
+  delivery TEXT NOT NULL DEFAULT 'pending' CHECK (delivery IN ('pending','sending','sent','failed','unknown')),
+  UNIQUE (client_id,content_hash), UNIQUE(client_id,file_unique_id), UNIQUE(source_chat,source_message)
+);
