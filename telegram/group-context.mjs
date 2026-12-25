@@ -90,7 +90,8 @@ export function createClosedGroupContext({site,telegram,store,username,botId,now
     if(String(m?.chat?.id)!==CONTEXT_PILOT_CHAT||!m?.from||m.from.is_bot||m.sender_chat||m.forward_origin||
        !Number.isSafeInteger(m.message_id)||!Number.isSafeInteger(at)||at<now()-maxIncomingAge||at>now()+5000)return false;
     const source=textOf(m),mentioned=Boolean(source.match(tag)),reply=m.reply_to_message;
-    const directed=command.test(source)||mentioned||String(reply?.from?.id??'')===String(botId);
+    const addressedBy=command.test(source)?'command':mentioned?'mention':String(reply?.from?.id??'')===String(botId)?'reply':null;
+    const directed=Boolean(addressedBy);
     if(source.startsWith('/')&&!command.test(source))return false;
     if(!source.trim()&&!hasPhoto(m)&&!directed)return false;
     const access=await binding(directed);
@@ -117,7 +118,7 @@ export function createClosedGroupContext({site,telegram,store,username,botId,now
     const saveText=(question||'Упомянули помощника.')+(quote?' Ответ на сообщение: '+quote:'')+(photoText?' '+photoText:'');
     memory.push({id:m.message_id,role:'user',thread,at,photo:Boolean(photo),text:scrubGroupText(saveText)});
     await store.write({scope,since,messages:memory.slice(-maxMemory)});
-    const result=await site('/ai/group-context',{chatId:CONTEXT_PILOT_CHAT,scope,question,quote,photoText,recent,recallDate}).catch(()=>null);
+    const result=await site('/ai/group-context',{chatId:CONTEXT_PILOT_CHAT,scope,question,quote,photoText,recent,recallDate,addressedBy}).catch(()=>null);
     const answer=scrubGroupText(result?.answer,1800)||'Не получилось получить ответ. Можете повторить вопрос чуть позже?';
     await telegram('sendMessage',{chat_id:CONTEXT_PILOT_CHAT,text:answer,reply_parameters:{message_id:m.message_id},...(thread?{message_thread_id:thread}:{})});
     memory.push({id:m.message_id,role:'assistant',thread,at:now(),text:answer});

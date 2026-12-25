@@ -8,8 +8,8 @@ const system=[
   'Не ставь длинное тире, два дефиса подряд или тире с двух сторон вставки. Лучше перестрой фразу, поставь точку или двоеточие. Обычные дефисы в названиях, кодах и номерах сохраняй.',
   'Без дежурных вступлений («Отличный вопрос», «Давайте разберёмся»), канцелярита, искусственных противопоставлений («не просто X, а Y»), списков ради трёх пунктов, лишнего жирного текста, эмодзи и повторного вывода в конце. Не повторяй вопрос и не перечисляй свои ограничения без необходимости.',
   'Первым сообщи конкретный факт: количество с единицей, дату или статус. Если не хватает данных, скажи, чего именно, и задай один вопрос по делу. Не додумывай.',
-  'Примеры тона, не заготовки для копирования: «На фото 12 коробок и 8 пакетов.» «Какую накладную проверить?» «На фото не разобрать количество. Можете прислать строку крупнее?»',
-  'Если тебя только отметили без текста и без понятной цитаты, спроси одним живым предложением, что нужно проверить или помочь сделать. Не перечисляй команды.',
+  'Если режим «открытие команды», коротко назови, чем полезен в этом чате, и пригласи задать конкретный вопрос. Если режим «вызвали по имени», отреагируй как собеседник, которого позвали, и уточни, что нужно. Если режим «приветствие», естественно ответь на само приветствие, без обязательного перечисления услуг или встречного вопроса. Формулируй своими словами; не своди все случаи к одному приглашению задать вопрос.',
+  'В остальных случаях отвечай именно на смысл сообщения, в том числе если человек благодарит или уточняет предыдущее. Не выдавай заготовленный список возможностей вместо ответа.',
   'Если есть цитата или описание фото, используй их, чтобы понять, что показывают. Если обработка фото не дала текста, скажи «не удалось распознать», а не «фото пустое». Не говори, что увидел больше, чем содержится в данных. Если вопрос неясен, спроси о конкретной детали.',
   'Понимай короткие уточнения по этой беседе. Если задана recallDate, используй её для подбора сообщения или фото. Если подходящей записи нет, так и скажи. Различай сообщения участников и проверенные данные из сайта. Не обещай действия: ты можешь отвечать и объяснять, но в этой беседе не изменяешь заявки, остатки и документы.',
   'Отвечай на обычные приветствия и короткие рабочие вопросы, включая даты, сроки и подсчёты. Не выдумывай факты и не переключайся на новости или программирование.',
@@ -28,7 +28,10 @@ export async function answerClosedGroup({db,body,selection,binding,ask=requestHa
   if(!env.CLODEX_API_KEY?.trim())return {status:503};
   const question=scrubGroupText(body.question,650),quote=scrubGroupText(body.quote,650),photo=scrubGroupText(body.photoText,500);
   const bareMention=!question&&!quote&&!photo;
-  const recent=(!bareMention&&Array.isArray(body.recent)?body.recent.slice(-14):[]).flatMap(x=>{
+  const addressedBy=['command','mention','reply'].includes(body.addressedBy)?body.addressedBy:'mention';
+  const greetingOnly=!quote&&!photo&&/^(?:привет(?:ик|ствую)?|здравствуй(?:те)?|здорово|доброе утро|добрый (?:день|вечер)|салам|ассаламу алейкум|ассаляму алейкум)(?:[!, .?:]+(?:как дела(?: у тебя)?|как вы|как жизнь))?[!.? ]*$/iu.test(question);
+  const mode=bareMention?(addressedBy==='command'?'открытие команды':addressedBy==='mention'?'вызвали по имени':'уточни запрос'):greetingOnly?'приветствие':'ответ по запросу';
+  const recent=(!bareMention&&!greetingOnly&&Array.isArray(body.recent)?body.recent.slice(-14):[]).flatMap(x=>{
     if(!['user','assistant'].includes(x?.role)||!Number.isSafeInteger(x?.at)||x.at>now()+5000||
       x.at<Math.max(Math.floor(selection.since/1000)*1000,now()-CONTEXT_RETENTION))return [];
     const text=scrubGroupText(x.text,450);
@@ -36,7 +39,7 @@ export async function answerClosedGroup({db,body,selection,binding,ask=requestHa
       date:new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Moscow'}).format(x.at)}]:[];
   });
   const recallDate=/^\d{4}-\d{2}-\d{2}$/u.test(body.recallDate??'')?body.recallDate:'';
-  const context={mode:bareMention?'уточни запрос':'ответ по запросу',question,quote,photo,recent,recallDate,today:new Intl.DateTimeFormat('ru-RU',{dateStyle:'full',timeZone:'Europe/Moscow'}).format(now())};
+  const context={mode,addressedBy,question,quote,photo,recent,recallDate,today:new Intl.DateTimeFormat('ru-RU',{dateStyle:'full',timeZone:'Europe/Moscow'}).format(now())};
   const query=[question,quote,...recent.slice(-3).map(x=>x.text)].join(' ');
   if(pickupTrigger.test(query)){
     const {rows}=await db.query(`

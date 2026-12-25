@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {json} from 'express';
 import {transaction} from './database.js';
 import {readGroupPhoto} from './telegram-group-photo.js';
+import {probeWaybillHeader} from './waybill-header-probe.js';
 import {groupIdValid,identifyGroup,parseRoutes,recognizeWaybill} from '../telegram/group-waybill.mjs';
 import {photoMedia} from '../telegram/context-photo-parser.mjs';
 import {OWNER} from '../telegram/command.mjs';
@@ -36,7 +37,7 @@ async function validDispatch(db,route){
   if(route.test&&!/^тест(?=\s|[:·-])/iu.test(dest.title))return null;
   return true;
 }
-export function mountTelegramWaybill(router,getDatabase,{routes=()=>parseRoutes(process.env.TELEGRAM_WAYBILL_ROUTES),ocr=readGroupPhoto}={}){
+export function mountTelegramWaybill(router,getDatabase,{routes=()=>parseRoutes(process.env.TELEGRAM_WAYBILL_ROUTES),ocr=readGroupPhoto,headerProbe=probeWaybillHeader}={}){
   const config=id=>routes().get(id);
   const body=json({limit:'3500kb'});
   const result=(res,r)=>res.json(r);
@@ -94,7 +95,13 @@ export function mountTelegramWaybill(router,getDatabase,{routes=()=>parseRoutes(
     if(cached)return result(res,cached);
     // OCR locally on the site; no customer images sent to model providers.
     const o=await ocr(photo);
-    const recognized=recognizeWaybill(o?.text,o?.confidence);
+    let recognized=recognizeWaybill(o?.text,o?.confidence);
+    // In the explicitly scoped test route, preserve a likely printed goods-table
+    // photo for manual review, never infer line items from an ambiguous header.
+    if(recognized.status==='unknown'&&r.test){
+      const candidate=await headerProbe(photo);
+      if(candidate?.candidate)recognized={status:'review',rows:[]};
+    }
     if(recognized.status==='unknown')return result(res,{status:'not_recognized'});
     const rows=normalizePickupItems(recognized.rows);
     const review=recognized.status==='review'||!rows?.length;
