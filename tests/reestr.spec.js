@@ -442,9 +442,9 @@ test('прямая ссылка, ручной каталог, единица п�
     await expect(page.locator('#preview')).toBeInViewport();
     await expect(page.locator('#issue')).toBeInViewport();
     const toggle=page.getByRole('button',{name:'Открыть меню'});
-    if(width>=768) {
+    if(width>=1024) {
       await expect(toggle).toBeHidden();
-      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(6);
+      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(9);
       await expect(page.locator('.desktop-nav [aria-current="page"]')).toHaveText('Новый документ');
     } else await expect(toggle).toBeVisible();
     await page.screenshot({path:testInfo.outputPath('editor-'+width+'.png')});
@@ -484,9 +484,9 @@ test('общий каталог Excel и боковое меню',async ({page},
   for(const width of [1440,390]) {
     await page.setViewportSize({width,height:844});
     const toggle=page.getByRole('button',{name:'Открыть меню'});
-    if(width>=768) {
+    if(width>=1024) {
       await expect(toggle).toBeHidden();
-      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(6);
+      await expect(page.locator('.desktop-nav a:visible')).toHaveCount(9);
       continue;
     }
     await expect(toggle).toBeVisible();
@@ -495,6 +495,8 @@ test('общий каталог Excel и боковое меню',async ({page},
     await expect(menu).toBeVisible();
     await expect.poll(async()=>Math.round((await menu.boundingBox()).x)).toBe(0);
     await expect(menu.getByRole('link',{name:'Новый документ'})).toHaveAttribute('aria-current','page');
+    await expect(menu.getByRole('link',{name:'Новый документ'})).toHaveCSS('background-color','rgb(247, 233, 225)');
+    await expect(menu.getByRole('link',{name:'Новый документ'})).toHaveCSS('border-left-width','0px');
     const bars=page.locator('#open-menu svg rect');
     await expect(bars).toHaveCount(3);
     expect(await bars.evaluateAll(lines=>lines.map(line=>['x','width','height','rx'].map(attr=>line.getAttribute(attr))))).toEqual(

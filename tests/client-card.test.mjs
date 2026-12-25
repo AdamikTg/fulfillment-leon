@@ -12,19 +12,18 @@ const p='00000000-0000-4000-8000-000000000010', done='00000000-0000-4000-8000-00
 const when='2026-12-19T13:00:00Z';
 const escaped=v=>String(v??'').replace(/[<>"&']/g,c=>'&#'+c.charCodeAt(0)+';');
 
-test('client card renders the four stages, links, exact fields and escapes records',()=>{
+test('client card keeps waybill and documents without the removed pickup timeline',()=>{
   const text=renderClientCard({pickup:{id:p,number:4,submitted:when,collected:when,quantity:'100',unit:'шт.',collected_comment:'У ворот склада',stage:4,stages:[
     {stage:2,confirmed:when,data:{quantity:'99',reason:'Одной не было'}},
     {stage:3,confirmed:when,data:{work:'<img onerror=alert(1)> Упаковали'}},
     {stage:4,confirmed:when,data:{destination:'Склад',loadedQuantity:'98',tracking:'ABC',comment:'Водитель уехал'}}
   ]},waybill:{id:done,number:5,file_name:'Накладная.pdf'},documents:[{id:c,number:'001',type:'invoice',date:'2026-12-19',total:'100'}],next:null},{escape:escaped});
-  for(const item of ['Процесс забора','99 шт.','Одной не было','У ворот склада','98 шт.','Трек-номер','ABC','Водитель уехал',
-    'накладную из другой заявки'.toLowerCase(),'/api/pdf/'+c,'/api/pickups/'+done+'/file']){
+  for(const item of ['Накладная предыдущей заявки','Накладная.pdf','История документов','/api/pdf/'+c,'/api/pickups/'+done+'/file']){
     assert.ok(text.toLowerCase().includes(item.toLowerCase()),item);
   }
-  assert.equal((text.match(/aria-current="step"/g)??[]).length,1);
-  assert.equal((text.match(/class="client-stage-arrow"/g)??[]).length,3);
-  assert.ok(!text.includes("Упаковали"));
+  assert.equal((text.match(/aria-current="step"/g)??[]).length,0);
+  assert.equal((text.match(/class="client-stage-arrow"/g)??[]).length,0);
+  for(const item of ['Процесс забора','У ворот склада','Водитель уехал','Упаковали'])assert.ok(!text.includes(item));
   assert.ok(!text.includes('<img onerror='));
 });
 

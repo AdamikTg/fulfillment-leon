@@ -214,3 +214,26 @@ CREATE TABLE IF NOT EXISTS telegram_waybill_intake (
   delivery TEXT NOT NULL DEFAULT 'pending' CHECK (delivery IN ('pending','sending','sent','failed','unknown')),
   UNIQUE (client_id,content_hash), UNIQUE(client_id,file_unique_id), UNIQUE(source_chat,source_message)
 );
+CREATE TABLE IF NOT EXISTS warehouse_suppliers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL CHECK (length(name) > 0),
+  contact TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS warehouse_movements (
+  id TEXT PRIMARY KEY,
+  client_code TEXT NOT NULL, name TEXT NOT NULL, sku TEXT NOT NULL, unit TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('receipt','shipment','inventory','catalog')),
+  before BIGINT CHECK (before IS NULL OR before >= 0), after BIGINT CHECK (after IS NULL OR after >= 0), delta BIGINT,
+  reason TEXT NOT NULL, actor_role TEXT NOT NULL, created TEXT NOT NULL,
+  signature TEXT NOT NULL, supplier_id TEXT REFERENCES warehouse_suppliers(id)
+);
+CREATE INDEX IF NOT EXISTS warehouse_movements_history ON warehouse_movements(created,id);
+CREATE TABLE IF NOT EXISTS warehouse_pickup_receipts (
+  pickup_id TEXT PRIMARY KEY, number TEXT NOT NULL, created TEXT NOT NULL,
+  positions INTEGER NOT NULL CHECK (positions > 0), line_items_revision INTEGER NOT NULL, waybill_version INTEGER NOT NULL
+);

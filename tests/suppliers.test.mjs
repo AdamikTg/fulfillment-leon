@@ -1,0 +1,11 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFile} from 'node:fs/promises';
+import {supplierEndpoint} from '../src/suppliers.js';
+
+const sql=await readFile(new URL('../drizzle/0002_warehouse_suppliers.sql',import.meta.url),'utf8');
+function fixture(){const db=new DatabaseSync(':memory:');db.exec(sql);const wrap=(query,values=[])=>({bind:(...args)=>wrap(query,args),all:()=>({results:db.prepare(query).all(...values)}),run:()=>({meta:{changes:Number(db.prepare(query).run(...values).changes)}})});return {db,call:(method,body={},role='management')=>supplierEndpoint({prepare:wrap},method,body,role)};}
+test('supplier lifecycle and archive keep stable record',async()=>{const {db,call}=fixture();const created=await call('POST',{name:'Учебный поставщик',contact:'Иван',phone:'+7 000 000',email:'demo@example.test'});assert.equal(created.status,201);const supplier=await created.json();const listing=await (await call('GET',{},'staff')).json();assert.equal(listing.suppliers.length,1);assert.equal(listing.suppliers[0].name,'Учебный поставщик');const update=await call('POST',{...supplier,name:'Тестовый поставщик 2',active:0});assert.equal(update.status,200);assert.equal((await update.json()).revision,2);const list=await (await call('GET')).json();assert.equal(list.suppliers[0].id,supplier.id);assert.equal(list.suppliers[0].active,0);assert.equal(list.suppliers[0].name,'Тестовый поставщик 2');db.close();});
+test('invalid and unauthorized mutations never write',async()=>{const {db,call}=fixture();assert.equal((await call('POST',{name:'поставщик'},'staff')).status,403);assert.equal((await call('POST',{name:''})).status,422);assert.equal((await call('POST',{name:'ой',email:'bad'})).status,422);assert.equal((await call('POST',{name:'x'.repeat(181)})).status,422);assert.deepEqual((await (await call('GET')).json()).suppliers,[]);db.close();});
+test('a stale revision is rejected, not overwritten',async()=>{const {db,call}=fixture();const supplier=await (await call('POST',{name:'Первый'})).json();assert.equal((await call('POST',{...supplier,name:'Новая версия'})).status,200);assert.equal((await call('POST',{...supplier,name:'Старая версия'})).status,409);assert.equal((await (await call('GET')).json()).suppliers[0].name,'Новая версия');db.close();});

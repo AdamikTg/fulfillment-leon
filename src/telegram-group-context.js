@@ -56,6 +56,10 @@ export async function answerClosedGroup({db,body,selection,binding,ask=requestHa
       name:scrubGroupText(p.name,90),stock:p.extra?.find(x=>x[0]==='Остаток, шт.')?.[1]??null
     }))};
   }
+  if(/движени[яйе]|истори[яю]\s+(?:при[ёе]мки|отгрузок)/iu.test(query)){
+    const {rows}=await db.query(`SELECT kind,name,sku,before,after,created FROM warehouse_movements WHERE ltrim(client_code,'0')=$1 ORDER BY created DESC,id DESC LIMIT 10`,[CONTEXT_PILOT_CLIENT]);
+    context.siteMovements=rows.map(r=>({kind:r.kind,name:scrubGroupText(r.name,90),sku:scrubGroupText(r.sku,60),before:r.before===null?null:String(r.before),after:r.after===null?null:String(r.after),date:r.created}));
+  }
   try{
     const reply=await ask({system,text:JSON.stringify(context),maxTokens:420},{enabled:true,key:env.CLODEX_API_KEY,timeoutMs:8500});
     const answer=plainReply(scrubGroupText(reply,1400));

@@ -265,6 +265,7 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       (item.canSetPrice&&item.file_name?'<div class="pickup-ocr-action"><button type="button" class="btn" id="pickup-items-recognize">Распознать накладную</button>'+
         '<button class="btn" type="button" id="pickup-items-edit" aria-expanded="false">Редактировать накладную</button></div>':'')+
       lineItemsSection(item,escape) +
+      (item.warehouseReceipt?'<section class="pickup-items-section"><h3>Складской учёт</h3><p class="muted">Приёмка проведена: '+escape(item.warehouseReceipt.positions)+' позиций. Исправления остатков оформляйте отдельной операцией на складе.</p></section>':step===2?'<section class="pickup-items-section"><h3>Складской учёт</h3><p class="muted">После проверки столбца «Принято» оприходуйте товары в складской учёт. Не проводите повторно то, что уже внесли вручную.</p><form id="pickup-warehouse-receive"><label><input type="checkbox" name="confirmed" required> Товары фактически поступили и ещё не учтены в остатках</label><p class="error" role="status" hidden></p><div class="form-actions">'+button('Провести приёмку на склад',{type:'submit',className:'primary'})+'</div></form></section>':'')+
       (next ? '<div id="pickup-next"'+(step===0?' class="pickup-next-collect"':'')+'><p class="muted">' + next[1] + '</p><div class="form-actions">' +
       button(next[0],{id:'pickup-confirm',className:'primary'}) +
       '</div></div><form id="pickup-collect" hidden>' + stepFields[step]() +
@@ -280,6 +281,8 @@ export function createPickupView({ api, dialog, openDialog, escape, field, butto
       showNotice(addCatalog?'Позиции сохранены. Новых товаров в каталоге: '+saved.catalogAdded+'.':'Позиции сохранены.');
       detail(view,{...item,...saved},canManage,{back});
     }});
+    const receiptForm=dialog.querySelector('#pickup-warehouse-receive');
+    if(receiptForm)receiptForm.onsubmit=event=>{event.preventDefault();loading(event.submitter,'Проводим приёмку…',async()=>{try{const result=await api('/api/pickups/'+item.id+'/warehouse-receive','POST',{revision:item.line_items_revision,waybillVersion:item.waybill_version,confirmed:receiptForm.elements.confirmed.checked});showNotice('Приёмка проведена. Остатки обновлены.');if(receiptForm.isConnected&&dialog.open)detail(view,{...item,warehouseReceipt:result},canManage,{back});}catch(e){displayError(receiptForm.querySelector('p.error'),msg(e));}});};
     dialog.querySelector('#pickup-detail-back')?.addEventListener('click',back);
     const priceForm = dialog.querySelector('#pickup-price');
     if (priceForm) {

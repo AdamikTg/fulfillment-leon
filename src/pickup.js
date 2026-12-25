@@ -6,6 +6,7 @@ import { databaseBinding, transaction } from './database.js';
 import { clientHistory,validHistoryPage,pendingHistory,linkHistory } from './client-history.js';
 import { addPickupCatalogItems } from './pickup-catalog.js';
 import { normalizePickupItems } from './pickup-items.js';
+import { postPickupReceipt } from './warehouse-pickup.js';
 import { OWNER } from '../telegram/command.mjs';
 import { pickupAmount, pickupFileBytes, pickupNextStage } from '../telegram/pickup-fields.mjs';
 
@@ -294,7 +295,15 @@ export function mountPickupSite(app, getDatabase) {
     const { rows: [item] } = await req.pickupDb.query(
       'SELECT ' + fields + ',client_name,client_id,planned_destination,price,line_items,line_items_revision,waybill_version,line_items_waybill_version,' + latestStage + ',' + stageHistory + ' FROM pickups p WHERE id=$1 AND number IS NOT NULL', [req.params.id]);
     if (!item) return fail(res, 404, 'Заявка не найдена.');
-    res.json({ ...item, canSetPrice: req.canManagePickup });
+    const {rows:[receipt]}=await req.pickupDb.query('SELECT created,positions FROM warehouse_pickup_receipts WHERE pickup_id=$1',[req.params.id]);
+    res.json({ ...item, canSetPrice: req.canManagePickup,warehouseReceipt:receipt??null });
+  });
+  router.post('/:id/warehouse-receive',async(req,res)=>{
+    if(!valid(req.params.id,uuid))return fail(res,404,'Заявка не найдена.');
+    if(req.body?.confirmed!==true)return fail(res,422,'Подтвердите, что эта приёмка ещё не внесена в складской учёт.');
+    const result=await postPickupReceipt(req.pickupDb,req.params.id,req.body.revision,req.body.waybillVersion,req.canManagePickup?'management':'staff');
+    if(result.error)return fail(res,result.status,result.error);
+    res.status(result.status).json(result);
   });
   router.post('/:id/details', async(req,res)=>{
     if(!req.canManagePickup)return fail(res,403,'Изменять заявку может только руководство.');

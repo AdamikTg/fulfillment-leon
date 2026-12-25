@@ -530,6 +530,13 @@ export async function answerAssistant(request,env,body,{ask=requestHaiku,router=
   const isRecall=recallRequest.test(current);
   if(!isRecall&&!restriction(current)) {
     const client=(current.match(forwardClient)||current.match(reverseClient))?.[1];
+    if(/движени[яйе]|истори[яю]\s+(?:при[ёе]мки|отгрузок)/iu.test(current)&&/покаж|каки[ея]|последн|истори|по\s+клиент|клиент/u.test(current)){
+      if(!client)return json({kind:'note',message:'Укажите номер клиента, чтобы показать его складские движения.'});
+      const {results}=await env.DB.prepare("SELECT kind,name,sku,before,after,created FROM warehouse_movements WHERE ltrim(client_code,'0')=? ORDER BY created DESC,id DESC LIMIT 10").bind(clientCode(client)).all();
+      const labels={receipt:'Приёмка',shipment:'Отгрузка',inventory:'Инвентаризация',catalog:'Обновление каталога'};
+      const lines=results.map(r=>`${labels[r.kind]}: ${r.name} (${r.sku||'без артикула'}), ${r.before??'не указан'} → ${r.after??'не указан'}, ${new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(new Date(r.created))}`);
+      return json({kind:'note',message:lines.length?('Последние движения клиента №'+client+':\n'+lines.join('\n')):'У клиента №'+client+' пока нет записей складских движений.'});
+    }
     const invoice=await planInvoice(env,body.question,current,client,prior);
     if(!invoice){
       const items=await planInvoiceItems(env,body.question,current,client,prior,body.activeClient);

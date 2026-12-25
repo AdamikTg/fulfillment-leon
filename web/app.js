@@ -4,6 +4,7 @@ import { renderClientCard } from './client-card.js';
 import { describeHistory } from '../telegram/client-history.mjs';
 import { historySource } from '../telegram/history-import.mjs';
 import { createCatalog } from './catalog.js';
+import { createWarehouse } from './warehouse.js';
 import { assistantPanel, bindAssistant, resetAssistantHistory } from './assistant.js';
 import { navigationMarkup, bindNavigation } from './navigation.js';
 import { clean, columns, dateText, emptyRow, hasPosition, inspectRows, MAX_ROWS, money, parsePaste, TYPES } from '../src/shared.js';
@@ -11,7 +12,7 @@ import { clean, columns, dateText, emptyRow, hasPosition, inspectRows, MAX_ROWS,
 const app=document.querySelector('#app');
 const dialog=document.querySelector('#dialog');
 const notice=document.querySelector('#notice');
-const routes={new:'Новый документ',pickup:'Забор товара',history:'История',clients:'Клиенты',catalog:'Каталог товаров',org:'Реквизиты ИП'};
+const routes={new:'Новый документ',pickup:'Забор товара',history:'История',clients:'Клиенты',catalog:'Каталог товаров',suppliers:'Поставщики',warehouse:'Склад',movements:'Движения',org:'Реквизиты ИП'};
 const clientFields={name:'Имя и фамилия',code:'Внутренний номер',address:'Адрес'};
 const orgFields={name:'Наименование ИП',inn:'ИНН',address:'Адрес',bank:'Банк',bik:'БИК',account:'Расчётный счёт',correspondent:'Корреспондентский счёт'};
 const routeFromHash=()=>{
@@ -188,6 +189,7 @@ async function openDesk(role) {
   openPage(target);
 }
 const catalog=createCatalog({api,dialog,openDialog,escape,field,button,displayError,msg,showNotice});
+const warehouse=createWarehouse({api,dialog,openDialog,escape,field,button,displayError,msg,loading,showNotice});
 const pickups=createPickupView({api,dialog,openDialog,escape,field,button,displayError,msg,loading,showNotice,getClients:()=>desk.clients});
 
 function openPage(target) {
@@ -213,7 +215,34 @@ function openPage(target) {
   if(page==='history') renderHistory();
   if(page==='clients') renderClients();
   if(page==='catalog') catalog.render(document.querySelector('#view'));
+  if(page==='suppliers') renderSuppliers();
+  if(page==='warehouse'||page==='movements') warehouse.render(document.querySelector('#view'),desk.canManagePickups,page==='movements');
   if(page==='org') renderOrg();
+}
+async function renderSuppliers(){
+  const view=document.querySelector('#view');
+  view.innerHTML='<section class="subpage" aria-label="Список поставщиков"><div class="list-toolbar">'+field('supplier-filter','Поиск поставщика','',{placeholder:'Название, контакт или телефон…'})+(desk.canManagePickups?button('Добавить поставщика',{id:'new-supplier',className:'primary'}):'')+'</div><p id="supplier-status" role="status" class="muted">Загрузка поставщиков…</p><div class="table-viewport" tabindex="0" role="region" aria-label="Таблица поставщиков"><table class="list"><thead><tr><th>Название</th><th>Контакт</th><th>Телефон</th><th>Почта</th><th>Действие</th></tr></thead><tbody></tbody></table></div></section>';
+  const search=view.querySelector('#supplier-filter'),rows=view.querySelector('tbody'),status=view.querySelector('#supplier-status');
+  let suppliers=[];
+  const filter=()=>{
+    const q=search.value.trim().toLocaleLowerCase('ru');
+    const visible=suppliers.filter(s=>[s.name,s.contact,s.phone,s.email].join(' ').toLocaleLowerCase('ru').includes(q));
+    rows.innerHTML=visible.length?visible.map(s=>'<tr><td>'+escape(s.name)+(s.active===0?' <small class="muted">Архив</small>':'')+'</td><td>'+escape(s.contact||'—')+'</td><td>'+escape(s.phone||'—')+'</td><td>'+escape(s.email||'—')+'</td><td>'+(desk.canManagePickups?'<button type="button" class="btn" data-supplier="'+escape(s.id)+'">Редактировать</button>':'—')+'</td></tr>').join(''):'<tr><td colspan="5" class="empty">'+(q?'Поставщик не найден.':'Поставщиков пока нет.')+'</td></tr>';
+  };
+  async function refresh(){
+    try {const response=await api('/api/warehouse/suppliers');if(!view.isConnected)return;suppliers=response.suppliers;status.hidden=true;filter();}
+    catch(e){if(!view.isConnected)return;status.hidden=false;status.textContent=msg(e);}
+  }
+  function edit(item){
+    const labels={name:'Название поставщика',contact:'Контактное лицо',phone:'Телефон',email:'Почта',notes:'Примечание'};
+    openDialog(item?'Редактировать поставщика':'Добавить поставщика','<form>'+Object.entries(labels).map(([key,label])=>field(key,label,item?.[key],{prefix:'supplier-',required:key==='name',type:key==='email'?'email':key==='phone'?'tel':'text',max:{name:180,contact:120,phone:60,email:180,notes:1000}[key]})).join('')+(item?'<label><input type="checkbox" name="archived" '+(item.active===0?'checked':'')+'> В архиве</label>':'')+'<p class="error" role="status" hidden></p><div class="form-actions">'+button('Сохранить поставщика',{type:'submit',className:'primary'})+'</div></form>');
+    const form=dialog.querySelector('form');
+    form.onsubmit=event=>{event.preventDefault();const record=Object.fromEntries(new FormData(form));if(item)Object.assign(record,{id:item.id,revision:item.revision,active:record.archived?0:1});loading(event.submitter,'Сохранение…',async()=>{try{await api('/api/warehouse/suppliers','POST',record);dialog.close();showNotice('Поставщик сохранён.');await refresh();}catch(e){displayError(form.querySelector('p.error'),msg(e));}});};
+  }
+  search.oninput=filter;
+  view.querySelector('#new-supplier')?.addEventListener('click',()=>edit(null));
+  rows.onclick=event=>{const control=event.target.closest('[data-supplier]');if(control){const item=suppliers.find(s=>s.id===control.dataset.supplier);if(item)edit(item);}};
+  await refresh();
 }
 async function logout() {
   try {

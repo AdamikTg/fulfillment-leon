@@ -3,6 +3,8 @@ import { CATALOG_BYTE_LIMIT, CATALOG_LIMIT, sanitizeProduct } from './catalog.js
 import { authenticate, digest, fail, handleAuth, json, roleLoginEnabled, setting } from './auth.js';
 import { clean, inspectRows, MAX_ROWS, TYPES, dateText } from './shared.js';
 import { assets } from './assets.js';
+import { supplierEndpoint } from './suppliers.js';
+import { warehouseEndpoint,saveCatalogWithJournal } from './warehouse.js';
 
 const uuid = /^[a-f0-9-]{36}$/;
 const issuerFields = {name:120,inn:12,address:210,bank:120,bik:9,correspondent:20,account:20};
@@ -164,6 +166,8 @@ async function api(request, env, url) {
   if(path==='/api/session' && method==='GET') return json({signedIn:!!session,first:session?.first || false,role:session?.role || null,roleLogin:roleLoginEnabled(env)});
   if(!session) return fail('Войдите, чтобы продолжить.',401);
   if(session.first) return fail('Смените временный пароль, чтобы продолжить.',403);
+  if(path==='/api/warehouse') return warehouseEndpoint(DB,method,body,session.role);
+  if(path==='/api/warehouse/suppliers') return supplierEndpoint(DB,method,body,session.role);
   if(path==='/api/assistant/ask' && method==='POST') return answerAssistant(request,env,body);
   if(path==='/api/assistant/test-invoice' && method==='POST') return testInvoice(body);
   if(path==='/api/catalog' && method==='GET') {
@@ -184,10 +188,9 @@ async function api(request, env, url) {
     const currentVersion=JSON.parse(current || 'null')?.version ?? null;
     const stale=()=>fail('Каталог уже обновили. Закройте окно, обновите страницу и повторите загрузку.',409);
     if(currentVersion!==body.version) return stale();
-    const query=current===null
-      ? DB.prepare("INSERT INTO settings VALUES ('catalog', ?) ON CONFLICT(key) DO NOTHING").bind(value)
-      : DB.prepare("UPDATE settings SET value=? WHERE key='catalog' AND value=?").bind(value,current);
-    if((await query.run()).meta.changes!==1) return stale();
+    const result=await saveCatalogWithJournal(DB,current,catalog,session.role);
+    if(result.error)return fail(result.error,result.status);
+    if(!result.saved) return stale();
     return json(catalog);
   }
   if(path==='/api/workspace' && method==='GET') {
