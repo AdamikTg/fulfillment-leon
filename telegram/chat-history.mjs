@@ -7,7 +7,7 @@ const ownerMenu=[[key('📥 Подключённые чаты','menu:'+OWNER)]];
 const confirm=(step,chat)=>[[key('✅ Да',step+'y:'+chat),key('Нет',step+'n:'+chat)]];
 
 export function createChatHistory({telegram,site,download,username=''} ) {
-  let reply;
+  let reply,pendingChoice;
   const examples=new Map();
   const api=(path,chat,data={})=>site('/history'+path,{...data,chat,senderId:OWNER});
   const send=(text,keys,force)=>telegram('sendMessage',{
@@ -68,12 +68,16 @@ export function createChatHistory({telegram,site,download,username=''} ) {
     const sent=await send((hint?hint+'\n':'')+'Группа «'+label+'». Ответьте внутренним номером клиента, например 26.',null,true);
     reply={chat,label,kind:'group-number',message:sent?.message_id,expires:Date.now()+900_000};
   }
-  async function bindNumber(current,raw) {
+  async function bindNumber(current,raw,clientId=null) {
     const number=raw.trim();
     if(!/^(?:(?:№|#|номер\s+)\s*)?\d{1,10}$/iu.test(number)||!/[1-9]/u.test(number))
       return groupNumber(current.chat,current.label,'Нужен номер без имени и лишних символов.');
-    const {status,name,number:confirmed}=await api('/bind-number',current.chat,{number});
-    reply=undefined;
+    const {status,name,number:confirmed,clients}=await api('/bind-number',current.chat,{number,...(clientId?{clientId}:{})});
+    reply=undefined;pendingChoice=undefined;
+    if(status==='ambiguous'&&Array.isArray(clients)&&clients.length>1){
+      pendingChoice={...current,number,clients:clients.map(c=>c.id),expires:Date.now()+300_000};
+      return send('Номер '+confirmed+' найден в нескольких карточках. Выберите конкретного клиента.',[...clients.map(c=>[key(c.name.slice(0,42)+(c.code?' · №'+c.code:' · номер в названии'),'card:'+current.chat+':'+c.id)]),...ownerMenu]);
+    }
     if(status==='bound'||status==='ready')
       return send('Группа «'+current.label+'» подключена к клиенту №'+confirmed+' ('+name+'). В группе можно использовать /ai и /zabor.',ownerMenu);
     if(status==='not_found'||status==='ambiguous')return groupNumber(current.chat,current.label,status==='ambiguous'?
@@ -120,13 +124,20 @@ export function createChatHistory({telegram,site,download,username=''} ) {
   }
   async function action(kind,chat,extra,index,number) {
     if (kind==='menu') {
+      pendingChoice=undefined;
       const {chats}=await api('/list',OWNER);
       return send('📥 Импорт истории\n'+(chats.length?'Выберите чат.':'Вам не нужно вступать в группу. Попросите её администратора добавить бота, если его ещё нет, и отправить /zabor_setup'+(username?'@'+username:'')+'. Администратор передаст вам код. Отправьте полученную команду /group_accept в этот личный чат, затем выберите клиента в «Подключённых чатах».'),
         chats.map(c=>[key(c.label.slice(0,46),'chat:'+c.chat_id)]));
     }
     const record=await api('/status',chat);
     if (!await canAccess(record)) return send('Доступ к этому чату отключён.');
+    if (kind==='card') {
+      const choice=pendingChoice;
+      if(!choice||choice.chat!==chat||choice.expires<=Date.now()||!choice.clients.includes(extra))return send('Выбор устарел. Откройте подключённые чаты заново.',ownerMenu);
+      return bindNumber(choice,choice.number,extra);
+    }
     if (kind==='chat') {
+      pendingChoice=undefined;
       if(chat.startsWith('-')&&['asked','select'].includes(record.consent))return groupNumber(chat,record.label);
       if (record.consent==='asked') return send('👤 Это ваш клиент? '+record.label,confirm('client',chat));
       if (record.consent==='select') return candidates(chat);
